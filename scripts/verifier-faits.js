@@ -114,11 +114,16 @@ function ressemblance(a, b) {
   if (norm(a) === norm(b)) return 1;
   const A = jetons(a), B = jetons(b);
   if (!A.size || !B.size) return 0;
+  // Deux mots sont égaux aussi à une ou deux lettres finales près (« Högaborg » / « Högaborgs BK »).
+  const egal = (x, y) => x === y || (Math.min(x.length, y.length) >= 5 && Math.abs(x.length - y.length) <= 2 &&
+    (x.startsWith(y) || y.startsWith(x)));
   let communs = 0;
-  for (const t of A) if (B.has(t)) communs++;
+  for (const t of A) if ([...B].some((u) => egal(t, u))) communs++;
   if (!communs) return 0;
   // Tous nos mots se retrouvent dans le libellé : très bon signe.
   if (communs === A.size) return 0.6 + 0.4 * (communs / B.size);
+  // Le libellé est un nom long et distinctif contenu dans le nôtre (« Micaelense » / « União Micaelense »).
+  if (communs === B.size && [...B].every((u) => u.length >= 8)) return 0.6 + 0.4 * (communs / A.size);
   return 0.5 * (communs / Math.max(A.size, B.size));
 }
 
@@ -131,6 +136,7 @@ const Q_SELECTIONS = new Set([
   "Q23759293", // sélection olympique
   "Q1194951", // sélection nationale (générique)
 ]);
+const estJeunes = (l) => RE_JEUNES.test(l.replace(/^willem ii\b/, "willem"));
 const RE_JEUNES = /\b(u ?\d{2}|under ?\d{2}|sub ?\d{2}|youth|juniors? team|reserves?|academy|ii|iii|b|castilla|atletic|primavera|jong|next gen|espoirs|olympic|olympique de football|amateurs?|national|equipe d|selection)\b/;
 
 const cacheEntites = new Map();
@@ -229,7 +235,7 @@ async function carriereWikidata(e) {
     .map((p, i) => ({ ...p, ent: equipes[i] }))
     .filter((p) => p.ent)
     .filter((p) => !idsDe(p.ent, "P31").some((q) => Q_SELECTIONS.has(q)))
-    .filter((p) => !RE_JEUNES.test(norm(libelle(p.ent, "en"))) && !RE_JEUNES.test(norm(libelle(p.ent, "fr"))))
+    .filter((p) => !estJeunes(norm(libelle(p.ent, "en"))) && !estJeunes(norm(libelle(p.ent, "fr"))))
     .map((p) => ({ nom: libelle(p.ent), libelles: tousLibelles(p.ent), debut: p.debut, fin: p.fin }));
 }
 
@@ -278,7 +284,7 @@ function carriereWikipedia(texte) {
       fin: enCours ? null : (ans[1] ?? ans[0] ?? null) + 0.99,
     });
   }
-  const jeunes = (p) => p.libelles.some((l) => RE_JEUNES.test(norm(l)));
+  const jeunes = (p) => p.libelles.some((l) => estJeunes(norm(l)));
   passages.splice(0, passages.length, ...passages.filter((p) => !jeunes(p)));
   if (!passages.length) return null;
   const actuel = champ("currentclub") || champ("club");
