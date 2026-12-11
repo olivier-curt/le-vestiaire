@@ -164,8 +164,38 @@ const annee = (c, p) => {
   return t ? Number(t.slice(1, 5)) : null;
 };
 
+// Recherche groupée : une seule requête SPARQL trouve les footballeurs dont le nom (ou un alias)
+// correspond exactement, pour beaucoup de joueurs d'un coup. Les autres passent par la recherche.
+const SPARQL = "https://query.wikidata.org/sparql";
+const parNom = new Map(); // nom → [QID…]
+async function rechercheGroupee(noms) {
+  for (let i = 0; i < noms.length; i += 40) {
+    const lot = noms.slice(i, i + 40);
+    const vals = lot.flatMap((n) => [`${JSON.stringify(n)}@fr`, `${JSON.stringify(n)}@en`]).join(" ");
+    const q = `SELECT DISTINCT ?item ?nom WHERE { VALUES ?l { ${vals} } ?item rdfs:label|skos:altLabel ?l ; wdt:P106 wd:${Q_FOOTBALLEUR} . BIND(STR(?l) AS ?nom) }`;
+    try {
+      const r = await getJSON(`${SPARQL}?format=json&query=${encodeURIComponent(q)}`);
+      for (const b of r.results.bindings) {
+        const id = b.item.value.split("/").pop();
+        const l = parNom.get(b.nom.value) || [];
+        if (!l.includes(id)) l.push(id);
+        parNom.set(b.nom.value, l);
+      }
+    } catch (e) {
+      console.error(`recherche groupée impossible (${e.message}), on passe à la recherche une par une`);
+    }
+  }
+}
+
 async function chercherJoueur(j) {
   const candidats = [];
+  const connus = (await entites(parNom.get(j.nom) || [])).filter(Boolean);
+  if (connus.length === 1) return connus[0];
+  for (const e of connus) {
+    const pays = await entites([...idsDe(e, "P1532"), ...idsDe(e, "P27")]);
+    if (pays.some((p) => memePays(j.nationalite, libelle(p)))) return e;
+  }
+  if (connus.length) return connus[0];
   for (const langue of ["fr", "en"]) {
     const url = `${WD}?action=wbsearchentities&format=json&type=item&limit=10&language=${langue}&uselang=${langue}&search=${encodeURIComponent(j.nom)}`;
     const r = await getJSON(url);
@@ -346,8 +376,8 @@ function statutDans(section, nom) {
     if (!m) continue;
     // Le dernier repère avant le nom dit dans quelle partie de la feuille on est.
     const avant = section.slice(0, m.index);
-    const remp = avant.lastIndexOf(" substitutes");
-    const fin = Math.max(avant.lastIndexOf(" manager"), avant.lastIndexOf(" head coach"), avant.lastIndexOf(" coach"));
+    const remp = avant.lastIndexOf(" zzremplacants ");
+    const fin = avant.lastIndexOf(" zzentraineur ");
     return { trouve: true, remplacant: remp > fin, approx: e !== n };
   }
   return { trouve: false };
@@ -385,6 +415,8 @@ async function verifierCompo(c) {
   if (finSec >= 0) section = section.slice(0, finSec + 10);
   // Le nom affiché d'un lien [[Cible|Affiché]], et {{sortname|Prénom|Nom}} → « Prénom Nom ».
   section = section
+    .replace(/'''\s*(substitutes?|subs)\s*:?\s*'''/gi, " zzremplacants ")
+    .replace(/'''\s*(manager|head coach|coach)\s*:?\s*'''/gi, " zzentraineur ")
     .replace(/\{\{sortname\|([^|}]*)\|([^|}]*)[^}]*\}\}/gi, " $1 $2 ")
     .replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, " $1 ");
   section = " " + norm(section) + " ";
@@ -451,6 +483,14 @@ async function main() {
   const progres = (total) => () => { if (++faits % 25 === 0) console.error(`… ${faits}/${total}`); };
   const p1 = progres(joueurs.length + compos.length);
 
+  if (!SANS_JOUEURS && joueurs.length) {
+    // Préchargement par lots de 50 : quelques dizaines de requêtes au lieu de plusieurs par joueur.
+    await rechercheGroupee(joueurs.map((j) => j.nom));
+    const ids = joueurs.flatMap((j) => parNom.get(j.nom) || []);
+    const ents = (await entites(ids)).filter(Boolean);
+    await entites(ents.flatMap((e) => [...idsDe(e, "P54"), ...idsDe(e, "P1532"), ...idsDe(e, "P27")]));
+    console.error(`préchargé : ${parNom.size}/${joueurs.length} joueurs trouvés d'un coup, ${cacheEntites.size} fiches Wikidata`);
+  }
   const resJ = SANS_JOUEURS ? [] : await parLots(joueurs, 4, async (j) => {
     if (Date.now() > FIN) return { nom: j.nom, points: [{ niveau: "doute", message: "pas vérifié (temps écoulé)" }] };
     try { return await verifierJoueur(j, clubsParNom); }
