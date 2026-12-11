@@ -52,7 +52,7 @@ function aTonTour() {
   return tour;
 }
 
-async function getJSON(url, essais = 4) {
+async function getJSON(url, essais = 5) {
   for (let i = 0; i < essais; i++) {
     await aTonTour();
     let r;
@@ -67,7 +67,7 @@ async function getJSON(url, essais = 4) {
     if (r.status !== 429 && r.status < 500) throw new Error(`HTTP ${r.status} pour ${url}`);
     if (i === essais - 1) throw new Error(`HTTP ${r.status} (source saturée, réessayer plus tard)`);
     const apres = Number(r.headers.get("retry-after"));
-    await attendre(Math.min(15000, (apres > 0 ? apres * 1000 : 0) + 2000 * 2 ** i));
+    await attendre(Math.min(20000, (apres > 0 ? apres * 1000 : 0) + 2000 * 2 ** i));
   }
 }
 
@@ -135,10 +135,10 @@ const RE_JEUNES = /\b(u ?\d{2}|under ?\d{2}|sub ?\d{2}|youth|juniors? team|reser
 
 const cacheEntites = new Map();
 async function entites(ids) {
-  const manquants = [...new Set(ids)].filter((id) => !cacheEntites.has(id));
+  const manquants = [...new Set(ids)].filter((id) => id && !cacheEntites.has(id));
   for (let i = 0; i < manquants.length; i += 50) {
     const lot = manquants.slice(i, i + 50);
-    const url = `${WD}?action=wbgetentities&format=json&props=labels|aliases|claims&languages=fr|en&ids=${lot.join("|")}`;
+    const url = `${WD}?action=wbgetentities&format=json&props=labels|aliases|claims|sitelinks&sitefilter=enwiki&languages=fr|en&ids=${lot.join("|")}`;
     const r = await getJSON(url);
     for (const id of lot) cacheEntites.set(id, (r.entities && r.entities[id]) || null);
   }
@@ -147,8 +147,7 @@ async function entites(ids) {
 
 const valeurs = (e, p) =>
   ((e && e.claims && e.claims[p]) || [])
-    .filter((c) => c.rank !== "deprecated" && c.mainsnak && c.mainsnak.datavalue)
-    .map((c) => c);
+    .filter((c) => c.rank !== "deprecated" && c.mainsnak && c.mainsnak.datavalue);
 const idsDe = (e, p) => valeurs(e, p).map((c) => c.mainsnak.datavalue.value.id).filter(Boolean);
 const libelle = (e, langue = "fr") =>
   (e && e.labels && (e.labels[langue] || e.labels.en || e.labels.fr) || {}).value || (e ? e.id : "?");
@@ -158,10 +157,13 @@ const tousLibelles = (e) => {
   for (const al of Object.values(e.aliases || {})) for (const a of al) l.push(a.value);
   return l;
 };
-const annee = (c, p) => {
+// Date d'un qualificatif Wikidata, en année décimale (2005.0 = janvier 2005) ; null si absente.
+const dateDe = (c, p) => {
   const q = c.qualifiers && c.qualifiers[p];
   const t = q && q[0] && q[0].datavalue && q[0].datavalue.value.time;
-  return t ? Number(t.slice(1, 5)) : null;
+  const m = t && t.match(/^\+(\d{4})-(\d{2})/);
+  if (!m || Number(m[1]) < 1850) return null;
+  return Number(m[1]) + Math.max(0, Number(m[2]) - 1) / 12;
 };
 
 // Recherche groupée : une seule requête SPARQL trouve les footballeurs dont le nom (ou un alias)
@@ -187,32 +189,17 @@ async function rechercheGroupee(noms) {
   }
 }
 
-async function chercherJoueur(j) {
-  const candidats = [];
-  const connus = (await entites(parNom.get(j.nom) || [])).filter(Boolean);
-  if (connus.length === 1) return connus[0];
-  for (const e of connus) {
-    const pays = await entites([...idsDe(e, "P1532"), ...idsDe(e, "P27")]);
-    if (pays.some((p) => memePays(j.nationalite, libelle(p)))) return e;
-  }
-  if (connus.length) return connus[0];
+async function candidatsJoueur(j) {
+  const connus = parNom.get(j.nom) || [];
+  if (connus.length) return connus;
+  const ids = [];
   for (const langue of ["fr", "en"]) {
-    const url = `${WD}?action=wbsearchentities&format=json&type=item&limit=10&language=${langue}&uselang=${langue}&search=${encodeURIComponent(j.nom)}`;
+    const url = `${WD}?action=wbsearchentities&format=json&type=item&limit=5&language=${langue}&uselang=${langue}&search=${encodeURIComponent(j.nom)}`;
     const r = await getJSON(url);
-    for (const s of r.search || []) if (!candidats.includes(s.id)) candidats.push(s.id);
-    if (candidats.length >= 3) break;
+    for (const s of r.search || []) if (!ids.includes(s.id)) ids.push(s.id);
+    if (ids.length) break;
   }
-  if (!candidats.length) return null;
-  candidats.splice(4);
-  const ents = (await entites(candidats)).filter((e) => e && idsDe(e, "P106").includes(Q_FOOTBALLEUR));
-  if (!ents.length) return null;
-  if (ents.length === 1) return ents[0];
-  // Plusieurs footballeurs homonymes : on garde celui dont la nationalité correspond, sinon le premier.
-  for (const e of ents) {
-    const pays = await entites([...idsDe(e, "P1532"), ...idsDe(e, "P27")]);
-    if (pays.some((p) => memePays(j.nationalite, libelle(p)))) return e;
-  }
-  return ents[0];
+  return ids;
 }
 
 const EQUIV_PAYS = {
@@ -229,23 +216,119 @@ function memePays(nous, eux) {
   return a === b || (EQUIV_PAYS[a] || []).includes(b);
 }
 
+// ---------------------------------------------------------------- carrières (deux sources)
+const WP = "https://en.wikipedia.org/w/api.php";
+
+// Passages en club d'après Wikidata (P54), sans sélections ni équipes de jeunes.
+async function carriereWikidata(e) {
+  const passages = valeurs(e, "P54").map((c) => ({
+    id: c.mainsnak.datavalue.value.id, debut: dateDe(c, "P580"), fin: dateDe(c, "P582"),
+  }));
+  const equipes = await entites(passages.map((p) => p.id));
+  return passages
+    .map((p, i) => ({ ...p, ent: equipes[i] }))
+    .filter((p) => p.ent)
+    .filter((p) => !idsDe(p.ent, "P31").some((q) => Q_SELECTIONS.has(q)))
+    .filter((p) => !RE_JEUNES.test(norm(libelle(p.ent, "en"))) && !RE_JEUNES.test(norm(libelle(p.ent, "fr"))))
+    .map((p) => ({ nom: libelle(p.ent), libelles: tousLibelles(p.ent), debut: p.debut, fin: p.fin }));
+}
+
+// Pages Wikipedia (en) des joueurs, chargées par lots de 50.
+const cachePages = new Map();
+async function pagesWikipedia(titres) {
+  const manquants = [...new Set(titres)].filter((t) => t && !cachePages.has(t));
+  for (let i = 0; i < manquants.length; i += 50) {
+    const lot = manquants.slice(i, i + 50);
+    const url = `${WP}?action=query&format=json&formatversion=2&prop=revisions&rvprop=content&rvslots=main&titles=${encodeURIComponent(lot.join("|"))}`;
+    const r = await getJSON(url);
+    for (const p of (r.query && r.query.pages) || []) {
+      if (p.revisions) cachePages.set(p.title, p.revisions[0].slots.main.content);
+    }
+    for (const t of lot) if (!cachePages.has(t)) cachePages.set(t, null);
+  }
+}
+const titreWikipedia = (e) => e && e.sitelinks && e.sitelinks.enwiki && e.sitelinks.enwiki.title;
+
+// Liens [[Cible|Affiché]] d'une valeur d'infobox → libellés utilisables pour la comparaison.
+function libellesWiki(v) {
+  const l = [];
+  for (const m of v.matchAll(/\[\[([^\]|#]+)(?:\|([^\]]+))?\]\]/g)) l.push(m[1].trim(), (m[2] || "").trim());
+  if (!l.length) l.push(v.replace(/\{\{[^}]*\}\}|<[^>]*>|'''?|→/g, "").replace(/\(loan\)/i, "").trim());
+  return l.filter(Boolean);
+}
+
+// Carrière senior d'après l'infobox Wikipedia : clubs1, years1, clubs2… et club actuel.
+function carriereWikipedia(texte) {
+  if (!texte) return null;
+  const champ = (nom) => {
+    const m = texte.match(new RegExp(`\\|\\s*${nom}\\s*=([^\\n]*)`));
+    return m ? m[1].replace(/<!--.*?-->/g, "").trim() : "";
+  };
+  const passages = [];
+  for (let k = 1; k < 40; k++) {
+    const club = champ(`clubs${k}`);
+    if (!club) { if (k > 3) break; else continue; }
+    const ans = (champ(`years${k}`).match(/\d{4}/g) || []).map(Number);
+    const enCours = /\d{4}\s*[–-]\s*($|\||<|\})/.test(champ(`years${k}`));
+    passages.push({
+      nom: libellesWiki(club).pop() || club,
+      libelles: libellesWiki(club),
+      pret: /loan/i.test(club),
+      debut: ans[0] ?? null,
+      fin: enCours ? null : (ans[1] ?? ans[0] ?? null) + 0.99,
+    });
+  }
+  if (!passages.length) return null;
+  const actuel = champ("currentclub") || champ("club");
+  const retraite = !actuel || /retired|free agent|unattached|none/i.test(actuel);
+  return { passages, actuel: retraite ? null : { nom: libellesWiki(actuel).pop(), libelles: libellesWiki(actuel) } };
+}
+
 // ---------------------------------------------------------------- vérif d'un joueur
+function associer(passages, nosClubs, nomsDe) {
+  for (const p of passages) {
+    let meilleur = null, score = 0;
+    for (const nom of nosClubs) {
+      for (const n of nomsDe(nom)) {
+        for (const l of p.libelles) {
+          const s = ressemblance(n, l);
+          if (s > score) { score = s; meilleur = nom; }
+        }
+      }
+    }
+    p.club = score >= 0.6 ? meilleur : null;
+  }
+  return passages;
+}
+
 async function verifierJoueur(j, clubsParNom) {
   const res = { nom: j.nom, points: [] };
   const signal = (niveau, message) => res.points.push({ niveau, message });
+  const nosClubs = [...new Set(j.clubs)];
+  const nomsDe = (nom) => [
+    nom,
+    ...((clubsParNom.get(nom) || {}).alias || []).filter((a) => a.length > 3 && !ALIAS_VAGUES.has(norm(a))),
+  ];
 
-  const e = await chercherJoueur(j);
-  if (!e) {
+  // Choix de la fiche : parmi les footballeurs candidats, celui dont la carrière recoupe le plus la nôtre.
+  const cands = (await entites(await candidatsJoueur(j))).filter((e) => e && idsDe(e, "P106").includes(Q_FOOTBALLEUR));
+  if (!cands.length) {
     signal("doute", "joueur introuvable sur Wikidata (nom mal orthographié ? homonyme ?)");
     return res;
+  }
+  let e = cands[0], wd = null, meilleur = -1;
+  for (const c of cands) {
+    const car = associer(await carriereWikidata(c), nosClubs, nomsDe);
+    const pays = await entites([...idsDe(c, "P1532"), ...idsDe(c, "P27")]);
+    const score = new Set(car.map((p) => p.club).filter(Boolean)).size +
+      (pays.some((p) => memePays(j.nationalite, libelle(p))) ? 0.5 : 0);
+    if (score > meilleur) { meilleur = score; e = c; wd = car; }
   }
   res.wikidata = e.id;
 
   // Nationalité sportive (P1532), sinon citoyenneté (P27).
-  const sportive = await entites(idsDe(e, "P1532"));
-  const citoyennete = await entites(idsDe(e, "P27"));
-  const paysSport = sportive.map((p) => libelle(p));
-  const paysCit = citoyennete.map((p) => libelle(p));
+  const paysSport = (await entites(idsDe(e, "P1532"))).map((p) => libelle(p));
+  const paysCit = (await entites(idsDe(e, "P27"))).map((p) => libelle(p));
   if (paysSport.length && !paysSport.some((p) => memePays(j.nationalite, p))) {
     const aussi = paysCit.some((p) => memePays(j.nationalite, p));
     signal(aussi ? "info" : "erreur",
@@ -255,89 +338,75 @@ async function verifierJoueur(j, clubsParNom) {
     signal("doute", `nationalité « ${j.nationalite} » : Wikidata indique ${paysCit.join(" / ")}`);
   }
 
-  // Carrière : passages en club (P54) triés par date de début, sans sélections ni équipes de jeunes.
-  const passages = valeurs(e, "P54").map((c) => ({
-    id: c.mainsnak.datavalue.value.id,
-    debut: annee(c, "P580"),
-    fin: annee(c, "P582"),
-    pret: Boolean(c.qualifiers && c.qualifiers.P1642), // « type d'acquisition » (souvent prêt)
-  }));
-  const equipes = await entites(passages.map((p) => p.id));
-  let carriere = passages
-    .map((p, i) => ({ ...p, ent: equipes[i] }))
-    .filter((p) => p.ent)
-    .filter((p) => !idsDe(p.ent, "P31").some((q) => Q_SELECTIONS.has(q)))
-    .filter((p) => !RE_JEUNES.test(norm(libelle(p.ent, "en"))) && !RE_JEUNES.test(norm(libelle(p.ent, "fr"))));
-  if (!carriere.length) {
-    signal("doute", "aucune carrière en club renseignée sur Wikidata : impossible de vérifier les clubs");
+  // Deuxième source : l'infobox de l'article Wikipedia du joueur.
+  const titre = titreWikipedia(e);
+  if (titre) await pagesWikipedia([titre]);
+  const wp = carriereWikipedia(titre && cachePages.get(titre));
+  if (wp) {
+    associer(wp.passages, nosClubs, nomsDe);
+    if (wp.actuel) associer([wp.actuel], nosClubs, nomsDe);
+    res.wikipedia = `https://en.wikipedia.org/wiki/${encodeURIComponent(titre.replace(/ /g, "_"))}`;
+  }
+  wd.sort((a, b) => (a.debut ?? 9999) - (b.debut ?? 9999));
+  const sources = [wd.length ? "Wikidata" : null, wp ? "Wikipedia" : null].filter(Boolean);
+  if (!sources.length) {
+    signal("doute", "aucune carrière en club trouvée (ni Wikidata, ni Wikipedia) : clubs non vérifiés");
     return res;
   }
-  carriere.sort((a, b) => (a.debut ?? 9999) - (b.debut ?? 9999));
+  const reference = wp ? wp.passages : wd; // Wikipedia est en général plus complète et mieux tenue
+  res.carriere = reference.map((p) => `${p.club || p.nom}${p.debut ? ` (${Math.floor(p.debut)})` : ""}`);
 
-  // Associe chaque passage Wikidata au club de nos données le plus ressemblant.
-  const nosClubs = [...new Set(j.clubs)];
-  const candidatsNoms = (nom) => [
-    nom,
-    ...((clubsParNom.get(nom) || {}).alias || []).filter((a) => a.length > 3 && !ALIAS_VAGUES.has(norm(a))),
-  ];
-  for (const p of carriere) {
-    let meilleur = null, score = 0;
-    for (const nom of nosClubs) {
-      for (const n of candidatsNoms(nom)) {
-        for (const l of tousLibelles(p.ent)) {
-          const s = ressemblance(n, l);
-          if (s > score) { score = s; meilleur = nom; }
-        }
-      }
-    }
-    p.club = score >= 0.6 ? meilleur : null;
-    p.nomWD = libelle(p.ent);
-  }
-  // Fusionne les passages consécutifs dans le même club.
-  const frise = [];
-  for (const p of carriere) {
-    const cle = p.club || p.nomWD;
-    const prec = frise[frise.length - 1];
-    if (prec && prec.cle === cle) { prec.fin = p.fin ?? prec.fin; continue; }
-    frise.push({ cle, club: p.club, nomWD: p.nomWD, debut: p.debut, fin: p.fin });
-  }
-  res.carriereWikidata = frise.map((f) => `${f.club || f.nomWD}${f.debut ? ` (${f.debut})` : ""}`);
-
-  // 1) Clubs de nos données absents de la carrière Wikidata : erreur probable.
-  const trouves = new Set(frise.map((f) => f.club).filter(Boolean));
+  // 1) Nos clubs absents des sources. Erreur probable si aucune source ne les connaît.
   for (const c of nosClubs) {
-    if (!trouves.has(c)) signal("erreur", `club « ${c} » absent de sa carrière sur Wikidata`);
+    const dansWD = wd.some((p) => p.club === c), dansWP = wp && wp.passages.some((p) => p.club === c);
+    if (dansWD || dansWP) continue;
+    signal(sources.length === 2 ? "erreur" : "doute",
+      `club « ${c} » absent de sa carrière (${sources.join(" et ")})`);
   }
-  // 2) Clubs Wikidata absents de nos données (prêts, petits passages…) : à regarder.
-  const absents = frise.filter((f) => !f.club);
-  const dernier = frise[frise.length - 1];
-  if (dernier && !dernier.club && !dernier.fin) {
-    signal("erreur", `carrière pas à jour ? Club actuel sur Wikidata : ${dernier.nomWD} (depuis ${dernier.debut ?? "?"})`);
+
+  // 2) Club actuel.
+  const dernier = j.clubs[j.clubs.length - 1];
+  const actuelWD = wd.length && !wd[wd.length - 1].fin && wd[wd.length - 1].debut ? wd[wd.length - 1] : null;
+  const actuelWP = wp && wp.actuel;
+  const nouveauWD = actuelWD && actuelWD.club !== dernier ? actuelWD : null;
+  const nouveauWP = actuelWP && actuelWP.club !== dernier ? actuelWP : null;
+  if (nouveauWD || nouveauWP) {
+    const d = nouveauWP || nouveauWD;
+    const accord = nouveauWD && nouveauWP;
+    signal(accord || !wp || !wd.length ? "erreur" : "doute",
+      `carrière pas à jour ? Club actuel : ${d.nom}` +
+        (accord ? " (Wikidata et Wikipedia d'accord)" : ` (selon ${nouveauWP ? "Wikipedia" : "Wikidata"} seulement)`));
   }
-  const autresAbsents = absents.filter((f) => f !== dernier || dernier.fin);
-  if (autresAbsents.length) {
-    signal("info", `clubs sur Wikidata pas dans nos données : ${autresAbsents.map((f) => `${f.nomWD}${f.debut ? ` (${f.debut})` : ""}`).join(", ")}`);
-  }
-  // 3) Ordre : notre suite de clubs doit suivre la frise Wikidata (restreinte à nos clubs).
-  const suiteWD = frise.map((f) => f.club).filter(Boolean)
-    .filter((c, i, l) => i === 0 || l[i - 1] !== c);
-  const nous = j.clubs.filter((c) => trouves.has(c));
-  if (suiteWD.join("|") !== nous.join("|")) {
-    // Nos clubs apparaissent-ils dans le bon ordre (sous-suite) ? Sinon, problème d'ordre.
-    let k = 0;
-    for (const c of suiteWD) if (k < nous.length && c === nous[k]) k++;
-    if (k === nous.length) {
-      signal("info", `retours ou passages en plus sur Wikidata : ${suiteWD.join(" → ")}`);
-    } else {
-      signal("erreur", `ordre des clubs différent. Nous : ${j.clubs.join(" → ")}. Wikidata : ${suiteWD.join(" → ")}`);
+
+  // 3) Ordre : A puis B est contradictoire seulement si tous les passages à B finissent avant
+  //    le début de tous les passages à A (les prêts qui chevauchent le club d'origine sont admis).
+  const ordreSelon = (passages) => {
+    const pb = [];
+    for (let k = 1; k < j.clubs.length; k++) {
+      const A = j.clubs[k - 1], B = j.clubs[k];
+      const pa = passages.filter((p) => p.club === A && p.debut != null);
+      const pbb = passages.filter((p) => p.club === B && p.debut != null);
+      if (!pa.length || !pbb.length) continue;
+      const debutA = Math.min(...pa.map((p) => p.debut));
+      const finB = Math.max(...pbb.map((p) => p.fin ?? 9999));
+      if (finB < debutA) pb.push(`${B} avant ${A}`);
     }
+    return pb;
+  };
+  const pbWP = wp ? ordreSelon(wp.passages) : null;
+  const pbWD = ordreSelon(wd);
+  const pbs = pbWP ? pbWP.filter((x) => !wd.length || pbWD.includes(x) || !pbWD.length) : pbWD;
+  for (const x of pbs) signal(wp && wd.length && pbWD.includes(x) ? "erreur" : "doute", `ordre des clubs : ${x} d'après ${pbWP && pbWP.includes(x) ? "Wikipedia" : "Wikidata"}`);
+
+  // 4) Clubs des sources absents de nos données (petits clubs, prêts) : simple info.
+  const absents = reference.filter((p) => !p.club && p !== (wp ? null : actuelWD));
+  if (absents.length) {
+    signal("info", `clubs de sa carrière pas dans nos données : ${absents.map((p) => `${p.nom}${p.debut ? ` (${Math.floor(p.debut)})` : ""}`).join(", ")}`);
   }
   return res;
 }
 
 // ---------------------------------------------------------------- Wikipedia (finales)
-const WP = "https://en.wikipedia.org/w/api.php";
-
 function titresFinale(c) {
   const a = c.annee;
   if (c.competition === "ldc") return a >= 1993 ? [`${a} UEFA Champions League final`] : [`${a} European Cup final`];
@@ -444,7 +513,7 @@ function markdown(resJ, resC, meta) {
   l.push(`# Vérification des faits · ${meta.date}`);
   l.push("");
   l.push(`${resJ.length} joueurs et ${resC.length} compos vérifiés${meta.echantillon ? " (échantillon)" : ""}. ` +
-    `Sources : Wikidata (carrières, nationalités) et Wikipedia en anglais (finales).`);
+    `Sources : Wikidata et Wikipedia en anglais (carrières : les deux ; nationalités : Wikidata ; finales : Wikipedia).`);
   l.push("");
   l.push(`- 🔴 ${compte(tous, "erreur")} erreur(s) probable(s) : à corriger après un coup d'œil`);
   l.push(`- 🟠 ${compte(tous, "doute")} doute(s) : la source n'a pas permis de trancher`);
@@ -459,13 +528,15 @@ function markdown(resJ, resC, meta) {
       r.points.sort((a, b) => ordre[a.niveau] - ordre[b.niveau]);
       l.push(`**${r.nom}**${lien(r)}`);
       for (const p of r.points) l.push(`- ${ICONES[p.niveau]} ${p.message}`);
-      if (r.carriereWikidata && r.points.some((p) => p.niveau !== "info")) {
-        l.push(`- Carrière Wikidata : ${r.carriereWikidata.join(" → ")}`);
+      if (r.carriere && r.points.some((p) => p.niveau !== "info")) {
+        l.push(`- Carrière selon ${r.wikipedia ? "Wikipedia" : "Wikidata"} : ${r.carriere.join(" → ")}`);
       }
       l.push("");
     }
   };
-  bloc("Joueurs", resJ, (r) => (r.wikidata ? ` · [${r.wikidata}](https://www.wikidata.org/wiki/${r.wikidata})` : ""));
+  bloc("Joueurs", resJ, (r) =>
+    (r.wikidata ? ` · [${r.wikidata}](https://www.wikidata.org/wiki/${r.wikidata})` : "") +
+    (r.wikipedia ? ` · [Wikipedia](${r.wikipedia})` : ""));
   bloc("Finales", resC, (r) => (r.source ? ` · [article](${r.source})` : ""));
   return l.join("\n");
 }
@@ -484,12 +555,12 @@ async function main() {
   const p1 = progres(joueurs.length + compos.length);
 
   if (!SANS_JOUEURS && joueurs.length) {
-    // Préchargement par lots de 50 : quelques dizaines de requêtes au lieu de plusieurs par joueur.
+    // Préchargement par lots : quelques dizaines de requêtes au lieu de plusieurs par joueur.
     await rechercheGroupee(joueurs.map((j) => j.nom));
-    const ids = joueurs.flatMap((j) => parNom.get(j.nom) || []);
-    const ents = (await entites(ids)).filter(Boolean);
+    const ents = (await entites(joueurs.flatMap((j) => parNom.get(j.nom) || []))).filter(Boolean);
     await entites(ents.flatMap((e) => [...idsDe(e, "P54"), ...idsDe(e, "P1532"), ...idsDe(e, "P27")]));
-    console.error(`préchargé : ${parNom.size}/${joueurs.length} joueurs trouvés d'un coup, ${cacheEntites.size} fiches Wikidata`);
+    await pagesWikipedia(ents.map(titreWikipedia));
+    console.error(`préchargé : ${parNom.size}/${joueurs.length} joueurs trouvés d'un coup, ${cacheEntites.size} fiches Wikidata, ${cachePages.size} pages Wikipedia`);
   }
   const resJ = SANS_JOUEURS ? [] : await parLots(joueurs, 4, async (j) => {
     if (Date.now() > FIN) return { nom: j.nom, points: [{ niveau: "doute", message: "pas vérifié (temps écoulé)" }] };
@@ -511,7 +582,11 @@ async function main() {
   console.log(md);
 }
 
-main().catch((e) => {
-  console.error("✗ " + e.stack);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((e) => {
+    console.error("✗ " + e.stack);
+    process.exit(1);
+  });
+} else {
+  module.exports = { ressemblance, carriereWikipedia, associer, statutDans, norm };
+}
