@@ -31,20 +31,40 @@ const SANS_COMPOS = args.includes("--sans-compos");
 const SANS_JOUEURS = args.includes("--sans-joueurs");
 
 // ---------------------------------------------------------------- réseau
-const UA = "football-quiz-data-checker/1.0 (Node.js; occasional batch, low rate)";
+// Wikimedia demande un User-Agent qui identifie l'outil ; CONTACT_UA permet d'y ajouter un contact.
+const UA = `football-quiz-data-checker/1.1 (Node.js; batch lent)${process.env.CONTACT_UA ? ` ${process.env.CONTACT_UA}` : ""}`;
 const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function getJSON(url, essais = 4) {
+// Les API Wikimedia limitent le débit : une requête à la fois, espacées d'au moins INTERVALLE ms.
+const INTERVALLE = 300;
+let fileAttente = Promise.resolve();
+let derniere = 0;
+function aTonTour() {
+  const tour = fileAttente.then(async () => {
+    const reste = derniere + INTERVALLE - Date.now();
+    if (reste > 0) await attendre(reste);
+    derniere = Date.now();
+  });
+  fileAttente = tour;
+  return tour;
+}
+
+async function getJSON(url, essais = 6) {
   for (let i = 0; i < essais; i++) {
+    await aTonTour();
+    let r;
     try {
-      const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json" } });
-      if (r.status === 429 || r.status >= 500) throw new Error(`HTTP ${r.status}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status} pour ${url}`);
-      return await r.json();
+      r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", "Api-User-Agent": UA } });
     } catch (e) {
       if (i === essais - 1) throw e;
-      await attendre(1500 * 2 ** i);
+      await attendre(2000 * 2 ** i);
+      continue;
     }
+    if (r.ok) return await r.json();
+    if (r.status !== 429 && r.status < 500) throw new Error(`HTTP ${r.status} pour ${url}`);
+    if (i === essais - 1) throw new Error(`HTTP ${r.status} (source saturée, réessayer plus tard)`);
+    const apres = Number(r.headers.get("retry-after"));
+    await attendre(Math.min(60000, (apres > 0 ? apres * 1000 : 0) + 3000 * 2 ** i));
   }
 }
 
@@ -108,7 +128,7 @@ const Q_SELECTIONS = new Set([
   "Q23759293", // sélection olympique
   "Q1194951", // sélection nationale (générique)
 ]);
-const RE_JEUNES = /\b(u ?\d{2}|under ?\d{2}|sub ?\d{2}|youth|juniors? team|reserves?|academy|ii|iii|b|c|castilla|atletic|primavera|jong|next gen|espoirs|olympic|olympique de football|amateurs?|national|equipe d|selection)\b/;
+const RE_JEUNES = /\b(u ?\d{2}|under ?\d{2}|sub ?\d{2}|youth|juniors? team|reserves?|academy|ii|iii|b|castilla|atletic|primavera|jong|next gen|espoirs|olympic|olympique de football|amateurs?|national|equipe d|selection)\b/;
 
 const cacheEntites = new Map();
 async function entites(ids) {
@@ -288,7 +308,8 @@ function titresFinale(c) {
   const a = c.annee;
   if (c.competition === "ldc") return a >= 1993 ? [`${a} UEFA Champions League final`] : [`${a} European Cup final`];
   if (c.competition === "cdm") return [`${a} FIFA World Cup final`, `${a} FIFA World Cup knockout stage`];
-  return [`UEFA Euro ${a} final`, `${a} European Championship final`];
+  const nom = a === 2021 ? 2020 : a; // l'Euro joué en 2021 s'appelle officiellement « Euro 2020 »
+  return [`UEFA Euro ${nom} final`, `${nom} European Championship final`];
 }
 
 async function wikitexte(titre) {
@@ -433,7 +454,7 @@ async function main() {
   });
   const resC = SANS_COMPOS ? [] : await parLots(compos, 2, async (c) => {
     try { return await verifierCompo(c); }
-    catch (e) { return erreurReseau(`${c.equipe} · ${c.competition} ${c.annee}`, e); }
+    catch (e) { return erreurReseau(`${c.equipe} · ${c.competition.toUpperCase()} ${c.annee}`, e); }
     finally { p1(); }
   });
 
