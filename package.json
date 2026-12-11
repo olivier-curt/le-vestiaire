@@ -1,0 +1,11 @@
+{
+  "name": "le-vestiaire",
+  "private": true,
+  "description": "Quiz foot : carrières, clubs et compos de finales.",
+  "scripts": {
+    "verifier": "node scripts/verifier.js",
+    "build": "node scripts/build.js",
+    "dev": "node scripts/build.js && npx --yes serve dist"
+  },
+  "engines": { "node": ">=20" }
+}

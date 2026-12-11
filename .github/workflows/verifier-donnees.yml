@@ -1,0 +1,19 @@
+name: Vérifier les données
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Vérifier la cohérence des données
+        run: node scripts/verifier.js
+      - name: Construire le site
+        run: node scripts/build.js

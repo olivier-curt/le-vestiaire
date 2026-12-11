@@ -1,5 +1,5 @@
 // Le Vestiaire : fonctionne hors ligne après la première ouverture.
-// Change VERSION à chaque mise en ligne d'une nouvelle version de l'app.
+// VERSION est remplacée automatiquement par scripts/build.js à chaque build.
 const VERSION = "vestiaire-v2";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon.svg",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
