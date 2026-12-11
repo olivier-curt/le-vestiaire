@@ -36,7 +36,7 @@ jobs:
       - name: Vérifier les faits
         run: |
           N="${{ github.event.inputs.echantillon }}"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then N=10; fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then N=60; fi
           node scripts/verifier-faits.js ${N:+--echantillon $N} --duree-max 20 --sortie rapport-faits > /dev/null
           cat rapport-faits.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
