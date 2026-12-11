@@ -159,6 +159,13 @@ details.game .gn{flex-basis:100%;font-size:.72rem;font-weight:700;text-transform
 .oslot.ok .pts{color:var(--pitch-ink)}
 .oslot .miss{font-size:.75rem;font-weight:700;color:var(--bad)}
 .lives{font-family:var(--f-mono);font-size:.85rem;color:var(--muted)}
+.defi{border:2px solid var(--amber)}
+.defi-t{font-family:var(--f-display);font-weight:800;font-size:1.6rem;text-transform:uppercase;line-height:1}
+.duel{border-radius:8px;padding:12px 14px;font-weight:700;background:color-mix(in srgb,var(--amber) 16%,transparent)}
+.duel.win{background:color-mix(in srgb,var(--good) 18%,transparent)} .duel.lose{background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.share{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--line);padding-top:14px}
+.share .row{display:flex;gap:8px;flex-wrap:wrap}
+.share input{flex:1;min-width:10ch;font:500 1rem var(--f-body);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 
@@ -170,6 +177,13 @@ details.game .gn{flex-basis:100%;font-size:.72rem;font-weight:700;text-transform
     </div>
     <div class="tag" id="best"></div>
   </header>
+
+  <section class="panel defi" id="defiBox" hidden aria-live="polite">
+    <div class="lab">Défi reçu</div>
+    <div class="defi-t" id="defiTitre"></div>
+    <div class="hint" id="defiInfo"></div>
+    <div class="actions"><button class="btn" id="defiGo" type="button">Relever le défi</button><button class="btn ghost" id="defiNon" type="button">Plus tard</button></div>
+  </section>
 
   <section id="menu" class="menu" aria-label="Choisir un jeu">
     <button class="gcard" type="button" data-go="parcours">
@@ -274,6 +288,8 @@ details.game .gn{flex-basis:100%;font-size:.72rem;font-weight:700;text-transform
     <div class="big" id="eScore">0</div>
     <div id="eLine"></div>
     <div class="tw"><table><thead><tr><th>#</th><th>Joueur</th><th>Résultat</th><th style="text-align:right">Pts</th></tr></thead><tbody id="eTable"></tbody></table></div>
+    <div class="duel" id="eDuel" hidden></div>
+    <div class="share" id="eShare"></div>
     <div class="actions"><button class="btn" id="again">Rejouer</button><button class="btn ghost" id="settings">Changer les réglages</button></div>
   </section>
 
@@ -356,6 +372,8 @@ details.game .gn{flex-basis:100%;font-size:.72rem;font-weight:700;text-transform
     <div class="big" id="oEScore">0</div>
     <div id="oELine"></div>
     <div class="tw"><table><thead><tr><th>#</th><th>Joueur</th><th>Carrière</th><th style="text-align:right">Pts</th></tr></thead><tbody id="oETable"></tbody></table></div>
+    <div class="duel" id="oEDuel" hidden></div>
+    <div class="share" id="oEShare"></div>
     <div class="actions"><button class="btn" id="oAgain" type="button">Rejouer</button><button class="btn ghost" id="oSettings" type="button">Changer les réglages</button></div>
   </section>
   </div>
@@ -433,6 +451,8 @@ details.game .gn{flex-basis:100%;font-size:.72rem;font-weight:700;text-transform
     <div class="big" id="cEScore">0</div>
     <div id="cELine"></div>
     <div class="tw"><table><thead><tr><th>#</th><th>Joueur</th><th>Résultat</th><th style="text-align:right">Pts</th></tr></thead><tbody id="cETable"></tbody></table></div>
+    <div class="duel" id="cEDuel" hidden></div>
+    <div class="share" id="cEShare"></div>
     <div class="actions"><button class="btn" id="cAgain" type="button">Nouvelle compo</button><button class="btn ghost" id="cSettings" type="button">Changer les réglages</button></div>
   </section>
   </div>
@@ -459,7 +479,7 @@ function lev(a,b){const m=a.length,n=b.length;if(!m)return n;if(!n)return m;let 
 function keys(p){const full=norm(p.name),parts=full.split(" "),k=new Set([full,...p.alias.map(norm)]);if(parts.length>1)k.add(parts.slice(1).join(" "));if(parts.length>2)k.add(parts[parts.length-1]);return [...k].filter(Boolean)}
 function isMatch(g,p){g=norm(g);if(!g)return false;return keys(p).some(k=>{if(g===k)return true;const tol=k.length>=9?2:k.length>=5?1:0;return tol&&lev(g,k)<=tol})}
 function pool(){return PLAYERS.filter(p=>!SEEN_P.has(p.name)&&(S.fame==="all"||p.fame==+S.fame)&&(S.nat==="all"||(S.nat==="fr"?p.nat==="France":p.nat!=="France")))}
-function shuffle(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a}
+function shuffle(a,rnd=Math.random){a=[...a];for(let i=a.length-1;i>0;i--){const j=rnd()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a}
 
 let CUR="menu";
 const GNAME={parcours:"Carrière · Qui ?",ou:"Carrière · Où ?",compo:"La Compo"};
@@ -494,9 +514,9 @@ function refresh(){$("nClubsOut").textContent=S.nClubs>=7?"Tous":S.nClubs;$("dif
 refresh();
 
 let G=null;
-function startGame(){const list=shuffle(pool()).slice(0,S.rounds);G={list,i:0,score:0,found:0,hist:[],saved:false};$("setup").hidden=true;$("end").hidden=true;$("history").hidden=true;$("game").hidden=false;newRound()}
+function startGame(defi){const list=defi?defi.list:shuffle(pool()).slice(0,S.rounds);if(!list.length)return;G={list,i:0,score:0,found:0,hist:[],saved:false,seed:defi?defi.r:newSeed(),defi:defi||null};$("setup").hidden=true;$("end").hidden=true;$("history").hidden=true;$("game").hidden=false;newRound()}
 function newRound(){const p=G.list[G.i],len=p.clubs.length,n=S.nClubs>=7?len:Math.min(S.nClubs,len);
-  const idx=shuffle([...Array(len).keys()]).slice(0,n);
+  const idx=shuffle([...Array(len).keys()],seeded(G.seed+G.i)).slice(0,n);
   G.r={p,shown:new Set(idx),tries:DIFF[S.diff].tries,hints:DIFF[S.diff].hints,used:0,info:false,missed:0,done:false};
   $("clues").innerHTML="";$("msg").textContent="";$("msg").className="msg";$("guess").value="";$("playZone").hidden=false;$("result").hidden=true;
   renderCareer();updateBoard();updHintBtns();setTimeout(()=>$("guess").focus(),0)}
@@ -521,10 +541,11 @@ function finish(){$("game").hidden=true;$("end").hidden=false;$("history").hidde
   if(G.score>best){best=G.score;try{localStorage.setItem("parcours_best",best)}catch(e){}showBest()}
   $("eScore").textContent=G.score+" pts";
   $("eLine").textContent=`${G.found} trouvé${G.found>1?"s":""} sur ${G.hist.length} joué${G.hist.length>1?"s":""}. Record : ${best} pts.`;
-  $("eTable").innerHTML=histRows(G.hist)}
-$("again").onclick=startGame;
+  $("eTable").innerHTML=histRows(G.hist);
+  finDePartie("e",{g:"parcours",s:{diff:S.diff,nClubs:S.nClubs},l:G.list.slice(0,G.hist.length).map(p=>p.name),r:G.seed,sc:G.score,f:G.found},G.defi)}
+$("again").onclick=()=>startGame();
 $("settings").onclick=()=>{$("end").hidden=true;$("setup").hidden=false;$("history").hidden=false};
-$("start").onclick=startGame;
+$("start").onclick=()=>startGame();
 // ===== Navigation =====
 function go(v){CUR=v;$("menu").hidden=v!=="menu";$("pApp").hidden=v!=="parcours";$("cApp").hidden=v!=="compo";$("oApp").hidden=v!=="ou";$("back").hidden=v==="menu";
   $("h1").innerHTML={parcours:"Carrière · <span>Qui ?</span>",ou:"Carrière · <span>Où ?</span>",compo:"La <span>Compo</span>"}[v]||"Le <span>Vestiaire</span>";
@@ -578,11 +599,11 @@ function speed(){return Math.max(.3,1-elapsed()/CTIME*.7)}
 function cClock(){if(!C||C.done)return;$("cTime").textContent=fmt(elapsed());const f=speed();$("cSpeed").textContent="Bonus vitesse ×"+f.toFixed(2).replace(".",",");$("cBar").style.width=(f*100)+"%"}
 function shortName(n){const w=n.split(" ");if(w.length<2)return n;const i=w.findIndex((x,k)=>k>0&&/^(van|de|di|da|mac|del)$/i.test(x));return i>0?w.slice(i).join(" "):w.slice(1).join(" ")}
 
-function cStart(){const list=cPool();if(!list.length)return;const v=$("cMatch").value;let m;
-  if(v!=="rand")m=COMPOS[+v];else{let o=list.filter(c=>c.id!==lastId);if(!o.length)o=list;m=o[Math.random()*o.length|0]}
+function cStart(defi){const list=cPool();if(!defi&&!list.length)return;const v=$("cMatch").value;let m;
+  if(defi)m=defi.compo;else if(v!=="rand")m=COMPOS[+v];else{let o=list.filter(c=>c.id!==lastId);if(!o.length)o=list;m=o[Math.random()*o.length|0]}
   lastId=m.id;const F=FORMS[m.form],D=CDIFF[CS.diff];
   C={m,slots:m.xi.map((p,i)=>({p,x:F[i][0],y:F[i][1],ab:F[i][2],pos:F[i][3],tries:D.tries,hints:D.hints,used:0,missed:0,clues:[],h1:false,h2:false,st:"todo",pts:0,skipped:false})),
-     sel:0,t0:Date.now(),score:0,done:false,saved:false,bonus:0,time:0};
+     sel:0,t0:Date.now(),score:0,done:false,saved:false,bonus:0,time:0,defi:defi||null};
   $("cSetup").hidden=true;$("cEnd").hidden=true;$("history").hidden=true;$("cGame").hidden=false;$("cPanel").hidden=false;
   $("cComp").textContent=m.comp+" "+m.year;$("cTeam").textContent=m.team;$("cMeta").textContent=`Contre ${m.opp} · ${m.score} · ${m.place} · ${m.form}`;
   $("pitch").style.setProperty("--kit",m.kit[0]);$("pitch").style.setProperty("--kit-ink",m.kit[1]);
@@ -631,9 +652,10 @@ function cFinish(){C.done=true;SEEN_C.add(cKey(C.m));saveSeen();C.time=Math.roun
   showBest();
   $("cEScore").textContent=C.score+" pts";
   $("cELine").textContent=`${found}/11 trouvés en ${fmt(C.time)}.`+(all?` Compo complète : +${C.bonus} pts de bonus.`:"")+` Record : ${bestC} pts.`;
-  $("cETable").innerHTML=histRows(hist);cRefresh()}
-$("cStart").onclick=cStart;
-$("cAgain").onclick=cStart;
+  $("cETable").innerHTML=histRows(hist);cRefresh();
+  finDePartie("cE",{g:"compo",s:{diff:CS.diff},l:[cKey(C.m)],sc:C.score,f:found,t:C.time},C.defi)}
+$("cStart").onclick=()=>cStart();
+$("cAgain").onclick=()=>cStart();
 $("cSettings").onclick=()=>{$("cEnd").hidden=true;$("cGame").hidden=true;$("cSetup").hidden=false;$("history").hidden=false;window.scrollTo(0,0)};
 
 // Clubs : générés depuis data/clubs.json par scripts/build.js
@@ -664,7 +686,7 @@ document.querySelectorAll(".seg[data-o]").forEach(seg=>seg.addEventListener("cli
 
 let O=null;
 const isL=ch=>/[\p{L}\p{N}]/u.test(ch);
-function oStart(){const list=shuffle(oPool()).slice(0,OS.rounds);if(!list.length)return;O={list,i:0,score:0,clubsFound:0,hist:[],saved:false};
+function oStart(defi){const list=defi?defi.list:shuffle(oPool()).slice(0,OS.rounds);if(!list.length)return;O={list,i:0,score:0,clubsFound:0,hist:[],saved:false,defi:defi||null};
   $("oSetup").hidden=true;$("oEnd").hidden=true;$("history").hidden=true;$("oGame").hidden=false;oNew()}
 function oNew(){const p=O.list[O.i];
   O.r={p,err:ODIFF[OS.diff].err,done:false,sel:0,pts:0,
@@ -733,8 +755,9 @@ function oFinish(){$("oGame").hidden=true;$("oEnd").hidden=false;$("history").hi
   showBest();
   $("oEScore").textContent=O.score+" pts";
   $("oELine").textContent=`${O.clubsFound} clubs trouvés, ${O.hist.filter(h=>h.ok).length} carrière${O.hist.filter(h=>h.ok).length>1?"s":""} complète${O.hist.filter(h=>h.ok).length>1?"s":""} sur ${O.hist.length}. Record : ${bestO} pts.`;
-  $("oETable").innerHTML=histRows(O.hist);oRefresh()}
-$("oStart").onclick=oStart;$("oAgain").onclick=oStart;
+  $("oETable").innerHTML=histRows(O.hist);oRefresh();
+  finDePartie("oE",{g:"ou",s:{diff:OS.diff},l:O.list.slice(0,O.hist.length).map(p=>p.name),sc:O.score,f:O.hist.filter(h=>h.ok).length},O.defi)}
+$("oStart").onclick=()=>oStart();$("oAgain").onclick=()=>oStart();
 $("oSettings").onclick=()=>{$("oEnd").hidden=true;$("oSetup").hidden=false;$("history").hidden=false};
 
 function twoStep(btn,label,fn){btn.onclick=()=>{if(btn.dataset.arm){delete btn.dataset.arm;btn.textContent=label;fn()}else{btn.dataset.arm="1";btn.textContent="Confirmer : tout remettre à zéro";setTimeout(()=>{if(btn.dataset.arm){delete btn.dataset.arm;btn.textContent=label}},4000)}}}
@@ -742,7 +765,63 @@ twoStep($("pReset"),"Remettre les joueurs joués à zéro",()=>{SEEN_P.clear();s
 twoStep($("oReset"),"Remettre les joueurs joués à zéro",()=>{SEEN_O.clear();saveSeenO();oRefresh()});
 twoStep($("cReset"),"Remettre les compos jouées à zéro",()=>{SEEN_C.clear();saveSeen();cRefresh()});
 try{if(localStorage.getItem("seen_init")!=="1"){GAMES.forEach(g=>{if((g.game||"parcours")==="parcours")(g.hist||[]).forEach(h=>SEEN_P.add(h.name));else{const c=COMPOS.find(c=>`${c.team} ${c.year} · ${shortComp(c.comp)}`===g.label);if(c)SEEN_C.add(cKey(c))}});saveSeen();localStorage.setItem("seen_init","1")}}catch(e){}
+// ===== Défier un ami =====
+// Une partie terminée peut être envoyée par lien : le lien contient le jeu, les réglages,
+// la liste exacte des joueurs (ou la compo), la graine du hasard et le score à battre.
+// Tout tient dans l'adresse (#defi=…) : pas de serveur, pas de compte.
+function newSeed(){return Math.random()*2**31|0}
+function seeded(a){a=a|0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const b64e=s=>btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0)));
+let PSEUDO="";try{PSEUDO=localStorage.getItem("pseudo")||""}catch(e){}
+const pts=n=>`${n} pt${n>1?"s":""}`;
+
+function lienDefi(d){return location.origin+location.pathname+"#defi="+b64e(JSON.stringify({v:1,...d,n:PSEUDO}))}
+// Lit et contrôle un défi reçu : l'adresse vient de l'extérieur, on ne lui fait pas confiance.
+function lireDefi(hash){const m=/^#defi=([\w-]+)$/.exec(hash||"");if(!m)return null;
+  let d;try{d=JSON.parse(b64d(m[1]))}catch(e){return null}
+  if(!d||d.v!==1||!GNAME[d.g]||!Array.isArray(d.l)||!d.l.length)return null;
+  const s=d.s||{},diff=DIFF[s.diff]?s.diff:"facile";
+  const out={g:d.g,diff,n:String(d.n||"").slice(0,20).trim()||"Un ami",sc:Math.max(0,+d.sc|0),f:Math.max(0,+d.f|0),t:Math.max(0,+d.t|0)};
+  if(d.g==="compo"){out.compo=COMPOS.find(c=>cKey(c)===d.l[0]);if(!out.compo)return null}
+  else{out.list=d.l.slice(0,50).map(n=>PLAYERS.find(p=>p.name===n)).filter(Boolean);if(!out.list.length)return null;
+    out.r=+d.r|0;out.nClubs=Math.min(7,Math.max(1,+s.nClubs|0||3))}
+  return out}
+function majSeg(attr,obj,cle){document.querySelectorAll(`.seg[data-${attr}="${cle}"] button`).forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===String(obj[cle])))}
+
+let DEFI=null;
+function ouvrirDefiRecu(){const d=lireDefi(location.hash);
+  if(location.hash.startsWith("#defi="))history.replaceState(null,"",location.pathname+location.search);
+  if(!d){if(location.hash.startsWith("#defi="))console.warn("Lien de défi illisible ou joueurs introuvables.");return}
+  DEFI=d;const nb=d.g==="compo"?`${d.compo.team} ${d.compo.year} · ${shortComp(d.compo.comp)}`:`${d.list.length} joueur${d.list.length>1?"s":""}`;
+  $("defiTitre").textContent=`${d.n} te défie`;
+  $("defiInfo").textContent=`${GNAME[d.g]} · ${nb} · ${LBL.diff[d.diff]}. Score à battre : ${pts(d.sc)}. Tu joues exactement la même partie.`;
+  $("defiBox").hidden=false}
+$("defiNon").onclick=()=>{$("defiBox").hidden=true;DEFI=null};
+$("defiGo").onclick=()=>{const d=DEFI;if(!d)return;$("defiBox").hidden=true;DEFI=null;go(d.g);
+  if(d.g==="parcours"){S.diff=d.diff;S.nClubs=d.nClubs;majSeg("k",S,"diff");$("nClubs").value=d.nClubs;refresh();startGame(d)}
+  else if(d.g==="ou"){OS.diff=d.diff;majSeg("o",OS,"diff");oRefresh();oStart(d)}
+  else{CS.diff=d.diff;majSeg("c",CS,"diff");cRefresh();cStart(d)}};
+
+// Bilan : résultat du duel (si la partie était un défi) + bouton de partage.
+function finDePartie(pre,info,defi){const duel=$(pre+"Duel");
+  if(defi){const a=info.sc,b=defi.sc;duel.hidden=false;duel.className="duel "+(a>b?"win":a<b?"lose":"");
+    duel.textContent=a>b?`Défi gagné ! ${pts(a)} contre ${pts(b)} pour ${defi.n}.`:a<b?`Défi perdu : ${pts(a)} contre ${pts(b)} pour ${defi.n}.`:`Égalité parfaite avec ${defi.n} : ${pts(a)} chacun.`}
+  else duel.hidden=true;
+  const box=$(pre+"Share");
+  box.innerHTML=`<div class="lab">${defi?"Renvoyer le défi":"Défier un ami"}</div>
+    <div class="hint">Ton ami joue exactement la même partie et compare son score au tien.</div>
+    <div class="row"><input type="text" maxlength="20" placeholder="Ton prénom" aria-label="Ton prénom" value="${esc(PSEUDO)}"><button class="btn" type="button">Envoyer le défi</button></div>
+    <div class="msg"></div>`;
+  const [inp]=box.getElementsByTagName("input"),[btn]=box.getElementsByTagName("button"),msg=box.querySelector(".msg");
+  btn.onclick=async()=>{PSEUDO=inp.value.trim().slice(0,20);try{localStorage.setItem("pseudo",PSEUDO)}catch(e){}
+    const url=lienDefi(info),qui=PSEUDO||"Un ami";
+    const texte=`${qui} te défie au Vestiaire (${GNAME[info.g]}) : ${pts(info.sc)}. À toi de faire mieux !`;
+    if(navigator.share){try{await navigator.share({title:"Le Vestiaire",text:texte,url});msg.textContent="Défi envoyé.";msg.className="msg ok";return}catch(e){if(e&&e.name==="AbortError")return}}
+    try{await navigator.clipboard.writeText(texte+"\n"+url);msg.textContent="Lien copié : colle-le à ton ami.";msg.className="msg ok"}
+    catch(e){msg.innerHTML=`Copie ce lien : <input readonly value="${esc(url)}" style="width:100%">`;msg.className="msg";msg.querySelector("input").select()}}}
 go("menu");
+ouvrirDefiRecu();
 
 </script>
 
