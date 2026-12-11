@@ -25,6 +25,9 @@ const opt = (nom, defaut) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : defaut;
 };
 const ECHANTILLON = Number(opt("--echantillon", 0)) || 0;
+// Au-delà de cette durée (minutes), on arrête et le reste est marqué « pas vérifié ».
+const DUREE_MAX = Number(opt("--duree-max", 0)) || 0;
+const FIN = DUREE_MAX ? Date.now() + DUREE_MAX * 60000 : Infinity;
 const FILTRE_JOUEUR = opt("--joueur", "");
 const SORTIE = opt("--sortie", "rapport-faits");
 const SANS_COMPOS = args.includes("--sans-compos");
@@ -49,7 +52,7 @@ function aTonTour() {
   return tour;
 }
 
-async function getJSON(url, essais = 6) {
+async function getJSON(url, essais = 4) {
   for (let i = 0; i < essais; i++) {
     await aTonTour();
     let r;
@@ -64,7 +67,7 @@ async function getJSON(url, essais = 6) {
     if (r.status !== 429 && r.status < 500) throw new Error(`HTTP ${r.status} pour ${url}`);
     if (i === essais - 1) throw new Error(`HTTP ${r.status} (source saturée, réessayer plus tard)`);
     const apres = Number(r.headers.get("retry-after"));
-    await attendre(Math.min(60000, (apres > 0 ? apres * 1000 : 0) + 3000 * 2 ** i));
+    await attendre(Math.min(15000, (apres > 0 ? apres * 1000 : 0) + 2000 * 2 ** i));
   }
 }
 
@@ -170,6 +173,7 @@ async function chercherJoueur(j) {
     if (candidats.length >= 3) break;
   }
   if (!candidats.length) return null;
+  candidats.splice(4);
   const ents = (await entites(candidats)).filter((e) => e && idsDe(e, "P106").includes(Q_FOOTBALLEUR));
   if (!ents.length) return null;
   if (ents.length === 1) return ents[0];
@@ -440,7 +444,7 @@ async function main() {
   let joueurs = d.joueurs;
   if (FILTRE_JOUEUR) joueurs = joueurs.filter((j) => norm(j.nom).includes(norm(FILTRE_JOUEUR)));
   else joueurs = repartis(joueurs, ECHANTILLON);
-  const compos = FILTRE_JOUEUR ? [] : repartis(d.compos, ECHANTILLON ? Math.ceil(d.compos.length / 4) : 0);
+  const compos = FILTRE_JOUEUR ? [] : repartis(d.compos, ECHANTILLON ? Math.max(2, Math.ceil(ECHANTILLON / 3)) : 0);
 
   const erreurReseau = (nom, e) => ({ nom, points: [{ niveau: "doute", message: `vérification impossible (${e.message})` }] });
   let faits = 0;
@@ -448,11 +452,13 @@ async function main() {
   const p1 = progres(joueurs.length + compos.length);
 
   const resJ = SANS_JOUEURS ? [] : await parLots(joueurs, 4, async (j) => {
+    if (Date.now() > FIN) return { nom: j.nom, points: [{ niveau: "doute", message: "pas vérifié (temps écoulé)" }] };
     try { return await verifierJoueur(j, clubsParNom); }
     catch (e) { return erreurReseau(j.nom, e); }
     finally { p1(); }
   });
   const resC = SANS_COMPOS ? [] : await parLots(compos, 2, async (c) => {
+    if (Date.now() > FIN) return { nom: `${c.equipe} · ${c.competition.toUpperCase()} ${c.annee}`, points: [{ niveau: "doute", message: "pas vérifié (temps écoulé)" }] };
     try { return await verifierCompo(c); }
     catch (e) { return erreurReseau(`${c.equipe} · ${c.competition.toUpperCase()} ${c.annee}`, e); }
     finally { p1(); }

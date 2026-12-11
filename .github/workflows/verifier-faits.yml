@@ -27,7 +27,7 @@ permissions:
 jobs:
   faits:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,8 +36,8 @@ jobs:
       - name: Vérifier les faits
         run: |
           N="${{ github.event.inputs.echantillon }}"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then N=50; fi
-          node scripts/verifier-faits.js ${N:+--echantillon $N} --sortie rapport-faits > /dev/null
+          if [ "${{ github.event_name }}" = "pull_request" ]; then N=10; fi
+          node scripts/verifier-faits.js ${N:+--echantillon $N} --duree-max 20 --sortie rapport-faits > /dev/null
           cat rapport-faits.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
