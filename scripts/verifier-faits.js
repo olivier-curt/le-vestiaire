@@ -194,7 +194,7 @@ async function candidatsJoueur(j) {
   if (connus.length) return connus;
   const ids = [];
   for (const langue of ["fr", "en"]) {
-    const url = `${WD}?action=wbsearchentities&format=json&type=item&limit=5&language=${langue}&uselang=${langue}&search=${encodeURIComponent(j.nom)}`;
+    const url = `${WD}?action=wbsearchentities&format=json&type=item&limit=7&language=${langue}&uselang=${langue}&search=${encodeURIComponent(j.nom)}`;
     const r = await getJSON(url);
     for (const s of r.search || []) if (!ids.includes(s.id)) ids.push(s.id);
     if (ids.length) break;
@@ -278,6 +278,8 @@ function carriereWikipedia(texte) {
       fin: enCours ? null : (ans[1] ?? ans[0] ?? null) + 0.99,
     });
   }
+  const jeunes = (p) => p.libelles.some((l) => RE_JEUNES.test(norm(l)));
+  passages.splice(0, passages.length, ...passages.filter((p) => !jeunes(p)));
   if (!passages.length) return null;
   const actuel = champ("currentclub") || champ("club");
   const retraite = !actuel || /retired|free agent|unattached|none/i.test(actuel);
@@ -317,12 +319,21 @@ async function verifierJoueur(j, clubsParNom) {
     return res;
   }
   let e = cands[0], wd = null, meilleur = -1;
-  for (const c of cands) {
+  const essayes = new Set();
+  const evaluer = async (liste) => { for (const c of liste) {
+    if (essayes.has(c.id)) continue;
+    essayes.add(c.id);
     const car = associer(await carriereWikidata(c), nosClubs, nomsDe);
     const pays = await entites([...idsDe(c, "P1532"), ...idsDe(c, "P27")]);
     const score = new Set(car.map((p) => p.club).filter(Boolean)).size +
       (pays.some((p) => memePays(j.nationalite, libelle(p))) ? 0.5 : 0);
     if (score > meilleur) { meilleur = score; e = c; wd = car; }
+  } };
+  await evaluer(cands);
+  if (meilleur < nosClubs.length / 2 && parNom.has(j.nom)) {
+    // Peu de clubs en commun : la fiche trouvée par le nom exact est peut-être un homonyme.
+    parNom.delete(j.nom);
+    await evaluer((await entites(await candidatsJoueur(j))).filter((x) => x && idsDe(x, "P106").includes(Q_FOOTBALLEUR)));
   }
   res.wikidata = e.id;
 
@@ -354,7 +365,9 @@ async function verifierJoueur(j, clubsParNom) {
     return res;
   }
   const reference = wp ? wp.passages : wd; // Wikipedia est en général plus complète et mieux tenue
-  res.carriere = reference.map((p) => `${p.club || p.nom}${p.debut ? ` (${Math.floor(p.debut)})` : ""}`);
+  res.carriere = reference
+    .filter((p, i, l) => i === 0 || (p.club || p.nom) !== (l[i - 1].club || l[i - 1].nom))
+    .map((p) => `${p.club || p.nom}${p.debut ? ` (${Math.floor(p.debut)})` : ""}`);
 
   // 1) Nos clubs absents des sources. Erreur probable si aucune source ne les connaît.
   for (const c of nosClubs) {
@@ -367,7 +380,8 @@ async function verifierJoueur(j, clubsParNom) {
   // 2) Club actuel.
   const dernier = j.clubs[j.clubs.length - 1];
   const actuelWD = wd.length && !wd[wd.length - 1].fin && wd[wd.length - 1].debut ? wd[wd.length - 1] : null;
-  const actuelWP = wp && wp.actuel;
+  const enCoursWP = wp && wp.passages[wp.passages.length - 1].fin == null ? wp.passages[wp.passages.length - 1] : null;
+  const actuelWP = wp && (wp.actuel || enCoursWP);
   const nouveauWD = actuelWD && actuelWD.club !== dernier ? actuelWD : null;
   const nouveauWP = actuelWP && actuelWP.club !== dernier ? actuelWP : null;
   if (nouveauWD || nouveauWP) {
