@@ -1,0 +1,14 @@
+# Netlify construit le site à chaque push sur main (production)
+# et à chaque pull request (aperçu).
+[build]
+  command = "node scripts/verifier.js && node scripts/build.js"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# Le service worker ne doit jamais rester en cache, sinon les mises à jour n'arrivent pas.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
