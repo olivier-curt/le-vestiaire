@@ -15,9 +15,9 @@ on:
     paths:
       - scripts/verifier-faits.js
       - .github/workflows/verifier-faits.yml
-  # Passage planifié : désactivé tant que la fréquence n'est pas validée.
-  # schedule:
-  #   - cron: "0 6 * * 1"   # chaque lundi à 7 h (heure de Paris en hiver)
+  # Passage planifié : chaque lundi à 7 h (heure de Paris en hiver, 8 h en été).
+  schedule:
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -48,3 +48,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: head -c 60000 rapport-faits.md > corps.md && gh pr comment ${{ github.event.pull_request.number }} --body-file corps.md
+      # Passage planifié ou manuel : le rapport est ajouté au ticket « Vérification des faits »
+      # (créé au premier passage), ce qui envoie une notification GitHub.
+      - name: Publier le rapport dans le ticket de suivi
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITRE: "Vérification des faits : rapports hebdomadaires"
+        run: |
+          head -c 60000 rapport-faits.md > corps.md
+          NUM=$(gh issue list --state open --limit 200 --json number,title \
+            --jq "map(select(.title == env.TITRE))[0].number // empty")
+          if [ -z "$NUM" ]; then
+            URL=$(gh issue create --title "$TITRE" --body "Chaque lundi, l'agent compare les données à Wikipedia et Wikidata et ajoute son rapport ici. 🔴 erreur probable, 🟠 doute, ⚪ info. Les corrections passent par une pull request.")
+            NUM=$(basename "$URL")
+          fi
+          gh issue comment "$NUM" --body-file corps.md
