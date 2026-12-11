@@ -1,0 +1,50 @@
+name: Vérifier les faits
+
+# Compare les données (carrières, nationalités, finales) à Wikidata et Wikipedia
+# et publie un rapport. Ne modifie jamais les données et ne bloque jamais le déploiement.
+on:
+  # Lancement à la main depuis l'onglet Actions.
+  workflow_dispatch:
+    inputs:
+      echantillon:
+        description: "Nombre de joueurs à vérifier (vide = tous)"
+        required: false
+        default: ""
+  # Quand l'agent lui-même change : passage sur un échantillon, rapport en commentaire de la PR.
+  pull_request:
+    paths:
+      - scripts/verifier-faits.js
+      - .github/workflows/verifier-faits.yml
+  # Passage planifié : désactivé tant que la fréquence n'est pas validée.
+  # schedule:
+  #   - cron: "0 6 * * 1"   # chaque lundi à 7 h (heure de Paris en hiver)
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  faits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Vérifier les faits
+        run: |
+          N="${{ github.event.inputs.echantillon }}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then N=50; fi
+          node scripts/verifier-faits.js ${N:+--echantillon $N} --sortie rapport-faits > /dev/null
+          cat rapport-faits.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rapport-faits
+          path: rapport-faits.*
+      - name: Publier le rapport sur la PR
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: head -c 60000 rapport-faits.md > corps.md && gh pr comment ${{ github.event.pull_request.number }} --body-file corps.md

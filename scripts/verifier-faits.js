@@ -1,0 +1,450 @@
+#!/usr/bin/env node
+// Vérifie les FAITS des données (pas seulement leur cohérence) contre des sources publiques :
+//   - joueurs : carrière en club (clubs et ordre) et nationalité, d'après Wikidata ;
+//   - compos de finales : score et titulaires, d'après l'article Wikipedia (en) de la finale.
+//
+// Le script ne modifie jamais data/ : il écrit un rapport (Markdown + JSON) qu'un humain
+// (ou Claude) relit avant de corriger. Les sources peuvent elles-mêmes se tromper ou être
+// incomplètes : chaque point est un « signal », pas une vérité.
+//
+// Usage :
+//   node scripts/verifier-faits.js                      # tout vérifier
+//   node scripts/verifier-faits.js --echantillon 50     # 50 joueurs et ~1/4 des compos, répartis
+//   node scripts/verifier-faits.js --joueur "Zidane"    # un joueur précis (nom partiel)
+//   node scripts/verifier-faits.js --sortie rapport      # écrit rapport.md et rapport.json
+//
+// Nécessite Node 20+ et un accès à wikidata.org et en.wikipedia.org. Aucune dépendance.
+"use strict";
+const fs = require("fs");
+const { charger } = require("./donnees");
+
+// ---------------------------------------------------------------- options
+const args = process.argv.slice(2);
+const opt = (nom, defaut) => {
+  const i = args.indexOf(nom);
+  return i >= 0 && args[i + 1] ? args[i + 1] : defaut;
+};
+const ECHANTILLON = Number(opt("--echantillon", 0)) || 0;
+const FILTRE_JOUEUR = opt("--joueur", "");
+const SORTIE = opt("--sortie", "rapport-faits");
+const SANS_COMPOS = args.includes("--sans-compos");
+const SANS_JOUEURS = args.includes("--sans-joueurs");
+
+// ---------------------------------------------------------------- réseau
+const UA = "football-quiz-data-checker/1.0 (Node.js; occasional batch, low rate)";
+const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function getJSON(url, essais = 4) {
+  for (let i = 0; i < essais; i++) {
+    try {
+      const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json" } });
+      if (r.status === 429 || r.status >= 500) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status} pour ${url}`);
+      return await r.json();
+    } catch (e) {
+      if (i === essais - 1) throw e;
+      await attendre(1500 * 2 ** i);
+    }
+  }
+}
+
+// Exécute fn sur chaque élément, `n` à la fois.
+async function parLots(liste, n, fn) {
+  const res = new Array(liste.length);
+  let k = 0;
+  await Promise.all(
+    Array.from({ length: n }, async () => {
+      while (k < liste.length) {
+        const i = k++;
+        res[i] = await fn(liste[i], i);
+      }
+    })
+  );
+  return res;
+}
+
+// ---------------------------------------------------------------- texte
+const sansAccents = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+const norm = (s) =>
+  sansAccents(String(s))
+    .toLowerCase()
+    .replace(/ø/g, "o").replace(/æ/g, "ae").replace(/ß/g, "ss").replace(/ł/g, "l").replace(/đ/g, "d")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+// Mots sans valeur pour reconnaître un club (« FC Barcelone » = « Barcelone »).
+const MOTS_VIDES = new Set(
+  ("fc cf ac as sc afc ssc ss sv vfl vfb tsv fk nk sk ca cd ud rc rcd sd club football futbol futebol " +
+    "calcio de da do del la le les el the of and et e 1 04 sad spa ec se cr cs us ogc osc kv krc kaa " +
+    "bk if ik fotboll associazione sportiva").split(" ")
+);
+// Alias trop vagues pour reconnaître un club tout seuls (« city » = Man City, mais aussi Stoke City…).
+const ALIAS_VAGUES = new Set("city united real union athletic sporting standard forest bayer river inter hellas paris galaxy miami montreal hertha werder eintracht arminia lokomotiv sparta dukla steaua shakhtar palace villa derby celta deportivo depor kiev kyiv".split(" "));
+const jetons = (s) => {
+  const tous = norm(s).split(" ").filter(Boolean);
+  const utiles = tous.filter((t) => !MOTS_VIDES.has(t));
+  return new Set(utiles.length ? utiles : tous);
+};
+
+// Score de ressemblance entre un nom de club de nos données et un libellé Wikidata (0 à 1).
+function ressemblance(a, b) {
+  if (norm(a) === norm(b)) return 1;
+  const A = jetons(a), B = jetons(b);
+  if (!A.size || !B.size) return 0;
+  let communs = 0;
+  for (const t of A) if (B.has(t)) communs++;
+  if (!communs) return 0;
+  // Tous nos mots se retrouvent dans le libellé : très bon signe.
+  if (communs === A.size) return 0.6 + 0.4 * (communs / B.size);
+  return 0.5 * (communs / Math.max(A.size, B.size));
+}
+
+// ---------------------------------------------------------------- Wikidata
+const WD = "https://www.wikidata.org/w/api.php";
+const Q_FOOTBALLEUR = "Q937857";
+const Q_SELECTIONS = new Set([
+  "Q6979593", // sélection nationale de football
+  "Q23847779", // sélection nationale de jeunes
+  "Q23759293", // sélection olympique
+  "Q1194951", // sélection nationale (générique)
+]);
+const RE_JEUNES = /\b(u ?\d{2}|under ?\d{2}|sub ?\d{2}|youth|juniors? team|reserves?|academy|ii|iii|b|c|castilla|atletic|primavera|jong|next gen|espoirs|olympic|olympique de football|amateurs?|national|equipe d|selection)\b/;
+
+const cacheEntites = new Map();
+async function entites(ids) {
+  const manquants = [...new Set(ids)].filter((id) => !cacheEntites.has(id));
+  for (let i = 0; i < manquants.length; i += 50) {
+    const lot = manquants.slice(i, i + 50);
+    const url = `${WD}?action=wbgetentities&format=json&props=labels|aliases|claims&languages=fr|en&ids=${lot.join("|")}`;
+    const r = await getJSON(url);
+    for (const id of lot) cacheEntites.set(id, (r.entities && r.entities[id]) || null);
+  }
+  return ids.map((id) => cacheEntites.get(id));
+}
+
+const valeurs = (e, p) =>
+  ((e && e.claims && e.claims[p]) || [])
+    .filter((c) => c.rank !== "deprecated" && c.mainsnak && c.mainsnak.datavalue)
+    .map((c) => c);
+const idsDe = (e, p) => valeurs(e, p).map((c) => c.mainsnak.datavalue.value.id).filter(Boolean);
+const libelle = (e, langue = "fr") =>
+  (e && e.labels && (e.labels[langue] || e.labels.en || e.labels.fr) || {}).value || (e ? e.id : "?");
+const tousLibelles = (e) => {
+  if (!e) return [];
+  const l = Object.values(e.labels || {}).map((x) => x.value);
+  for (const al of Object.values(e.aliases || {})) for (const a of al) l.push(a.value);
+  return l;
+};
+const annee = (c, p) => {
+  const q = c.qualifiers && c.qualifiers[p];
+  const t = q && q[0] && q[0].datavalue && q[0].datavalue.value.time;
+  return t ? Number(t.slice(1, 5)) : null;
+};
+
+async function chercherJoueur(j) {
+  const candidats = [];
+  for (const langue of ["fr", "en"]) {
+    const url = `${WD}?action=wbsearchentities&format=json&type=item&limit=10&language=${langue}&uselang=${langue}&search=${encodeURIComponent(j.nom)}`;
+    const r = await getJSON(url);
+    for (const s of r.search || []) if (!candidats.includes(s.id)) candidats.push(s.id);
+    if (candidats.length >= 3) break;
+  }
+  if (!candidats.length) return null;
+  const ents = (await entites(candidats)).filter((e) => e && idsDe(e, "P106").includes(Q_FOOTBALLEUR));
+  if (!ents.length) return null;
+  if (ents.length === 1) return ents[0];
+  // Plusieurs footballeurs homonymes : on garde celui dont la nationalité correspond, sinon le premier.
+  for (const e of ents) {
+    const pays = await entites([...idsDe(e, "P1532"), ...idsDe(e, "P27")]);
+    if (pays.some((p) => memePays(j.nationalite, libelle(p)))) return e;
+  }
+  return ents[0];
+}
+
+const EQUIV_PAYS = {
+  allemagne: ["allemagne de l ouest", "rfa", "republique federale d allemagne"],
+  tchequie: ["republique tcheque", "tchecoslovaquie"],
+  serbie: ["serbie et montenegro", "yougoslavie", "republique federale de yougoslavie"],
+  "etats unis": ["etats unis d amerique"],
+  "pays de galles": ["galles"],
+  russie: ["union sovietique", "urss"],
+  ukraine: ["union sovietique", "urss"],
+};
+function memePays(nous, eux) {
+  const a = norm(nous), b = norm(eux);
+  return a === b || (EQUIV_PAYS[a] || []).includes(b);
+}
+
+// ---------------------------------------------------------------- vérif d'un joueur
+async function verifierJoueur(j, clubsParNom) {
+  const res = { nom: j.nom, points: [] };
+  const signal = (niveau, message) => res.points.push({ niveau, message });
+
+  const e = await chercherJoueur(j);
+  if (!e) {
+    signal("doute", "joueur introuvable sur Wikidata (nom mal orthographié ? homonyme ?)");
+    return res;
+  }
+  res.wikidata = e.id;
+
+  // Nationalité sportive (P1532), sinon citoyenneté (P27).
+  const sportive = await entites(idsDe(e, "P1532"));
+  const citoyennete = await entites(idsDe(e, "P27"));
+  const paysSport = sportive.map((p) => libelle(p));
+  const paysCit = citoyennete.map((p) => libelle(p));
+  if (paysSport.length && !paysSport.some((p) => memePays(j.nationalite, p))) {
+    const aussi = paysCit.some((p) => memePays(j.nationalite, p));
+    signal(aussi ? "info" : "erreur",
+      `nationalité « ${j.nationalite} » : Wikidata indique la sélection ${paysSport.join(" / ")}` +
+        (aussi ? ` (mais il a bien la nationalité ${j.nationalite})` : ""));
+  } else if (!paysSport.length && paysCit.length && !paysCit.some((p) => memePays(j.nationalite, p))) {
+    signal("doute", `nationalité « ${j.nationalite} » : Wikidata indique ${paysCit.join(" / ")}`);
+  }
+
+  // Carrière : passages en club (P54) triés par date de début, sans sélections ni équipes de jeunes.
+  const passages = valeurs(e, "P54").map((c) => ({
+    id: c.mainsnak.datavalue.value.id,
+    debut: annee(c, "P580"),
+    fin: annee(c, "P582"),
+    pret: Boolean(c.qualifiers && c.qualifiers.P1642), // « type d'acquisition » (souvent prêt)
+  }));
+  const equipes = await entites(passages.map((p) => p.id));
+  let carriere = passages
+    .map((p, i) => ({ ...p, ent: equipes[i] }))
+    .filter((p) => p.ent)
+    .filter((p) => !idsDe(p.ent, "P31").some((q) => Q_SELECTIONS.has(q)))
+    .filter((p) => !RE_JEUNES.test(norm(libelle(p.ent, "en"))) && !RE_JEUNES.test(norm(libelle(p.ent, "fr"))));
+  if (!carriere.length) {
+    signal("doute", "aucune carrière en club renseignée sur Wikidata : impossible de vérifier les clubs");
+    return res;
+  }
+  carriere.sort((a, b) => (a.debut ?? 9999) - (b.debut ?? 9999));
+
+  // Associe chaque passage Wikidata au club de nos données le plus ressemblant.
+  const nosClubs = [...new Set(j.clubs)];
+  const candidatsNoms = (nom) => [
+    nom,
+    ...((clubsParNom.get(nom) || {}).alias || []).filter((a) => a.length > 3 && !ALIAS_VAGUES.has(norm(a))),
+  ];
+  for (const p of carriere) {
+    let meilleur = null, score = 0;
+    for (const nom of nosClubs) {
+      for (const n of candidatsNoms(nom)) {
+        for (const l of tousLibelles(p.ent)) {
+          const s = ressemblance(n, l);
+          if (s > score) { score = s; meilleur = nom; }
+        }
+      }
+    }
+    p.club = score >= 0.6 ? meilleur : null;
+    p.nomWD = libelle(p.ent);
+  }
+  // Fusionne les passages consécutifs dans le même club.
+  const frise = [];
+  for (const p of carriere) {
+    const cle = p.club || p.nomWD;
+    const prec = frise[frise.length - 1];
+    if (prec && prec.cle === cle) { prec.fin = p.fin ?? prec.fin; continue; }
+    frise.push({ cle, club: p.club, nomWD: p.nomWD, debut: p.debut, fin: p.fin });
+  }
+  res.carriereWikidata = frise.map((f) => `${f.club || f.nomWD}${f.debut ? ` (${f.debut})` : ""}`);
+
+  // 1) Clubs de nos données absents de la carrière Wikidata : erreur probable.
+  const trouves = new Set(frise.map((f) => f.club).filter(Boolean));
+  for (const c of nosClubs) {
+    if (!trouves.has(c)) signal("erreur", `club « ${c} » absent de sa carrière sur Wikidata`);
+  }
+  // 2) Clubs Wikidata absents de nos données (prêts, petits passages…) : à regarder.
+  const absents = frise.filter((f) => !f.club);
+  const dernier = frise[frise.length - 1];
+  if (dernier && !dernier.club && !dernier.fin) {
+    signal("erreur", `carrière pas à jour ? Club actuel sur Wikidata : ${dernier.nomWD} (depuis ${dernier.debut ?? "?"})`);
+  }
+  const autresAbsents = absents.filter((f) => f !== dernier || dernier.fin);
+  if (autresAbsents.length) {
+    signal("info", `clubs sur Wikidata pas dans nos données : ${autresAbsents.map((f) => `${f.nomWD}${f.debut ? ` (${f.debut})` : ""}`).join(", ")}`);
+  }
+  // 3) Ordre : notre suite de clubs doit suivre la frise Wikidata (restreinte à nos clubs).
+  const suiteWD = frise.map((f) => f.club).filter(Boolean)
+    .filter((c, i, l) => i === 0 || l[i - 1] !== c);
+  const nous = j.clubs.filter((c) => trouves.has(c));
+  if (suiteWD.join("|") !== nous.join("|")) {
+    // Nos clubs apparaissent-ils dans le bon ordre (sous-suite) ? Sinon, problème d'ordre.
+    let k = 0;
+    for (const c of suiteWD) if (k < nous.length && c === nous[k]) k++;
+    if (k === nous.length) {
+      signal("info", `retours ou passages en plus sur Wikidata : ${suiteWD.join(" → ")}`);
+    } else {
+      signal("erreur", `ordre des clubs différent. Nous : ${j.clubs.join(" → ")}. Wikidata : ${suiteWD.join(" → ")}`);
+    }
+  }
+  return res;
+}
+
+// ---------------------------------------------------------------- Wikipedia (finales)
+const WP = "https://en.wikipedia.org/w/api.php";
+
+function titresFinale(c) {
+  const a = c.annee;
+  if (c.competition === "ldc") return a >= 1993 ? [`${a} UEFA Champions League final`] : [`${a} European Cup final`];
+  if (c.competition === "cdm") return [`${a} FIFA World Cup final`, `${a} FIFA World Cup knockout stage`];
+  return [`UEFA Euro ${a} final`, `${a} European Championship final`];
+}
+
+async function wikitexte(titre) {
+  const url = `${WP}?action=query&format=json&formatversion=2&redirects=1&prop=revisions&rvprop=content&rvslots=main&titles=${encodeURIComponent(titre)}`;
+  const r = await getJSON(url);
+  const p = r.query && r.query.pages && r.query.pages[0];
+  if (!p || p.missing) return null;
+  return { titre: p.title, texte: p.revisions[0].slots.main.content };
+}
+
+const paire = (s) => {
+  const m = String(s).match(/(\d+)\s*[-–—]\s*(\d+)/);
+  return m ? [Number(m[1]), Number(m[2])].sort().join("-") : null;
+};
+const champ = (texte, nom) => {
+  const m = texte.match(new RegExp(`\\|\\s*${nom}\\s*=\\s*([^\\n|]*)`, "i"));
+  return m ? m[1].replace(/\{\{[^}]*\}\}|<[^>]+>|\[\[|\]\]/g, "").trim() : "";
+};
+
+// Cherche un nom de joueur dans le texte de la feuille de match et dit s'il y est titulaire.
+function statutDans(section, nom) {
+  const n = norm(nom);
+  const morceaux = n.split(" ");
+  const essais = [n];
+  if (morceaux.length > 1) essais.push(morceaux.slice(1).join(" "), morceaux[morceaux.length - 1]);
+  for (const e of essais) {
+    if (e.length < 3) continue;
+    const re = new RegExp(`(^| )${e.replace(/ /g, " ")}( |$)`);
+    const m = re.exec(section);
+    if (!m) continue;
+    // Le dernier repère avant le nom dit dans quelle partie de la feuille on est.
+    const avant = section.slice(0, m.index);
+    const remp = avant.lastIndexOf(" substitutes");
+    const fin = Math.max(avant.lastIndexOf(" manager"), avant.lastIndexOf(" head coach"), avant.lastIndexOf(" coach"));
+    return { trouve: true, remplacant: remp > fin, approx: e !== n };
+  }
+  return { trouve: false };
+}
+
+async function verifierCompo(c) {
+  const res = { nom: `${c.equipe} · ${c.competition.toUpperCase()} ${c.annee}`, points: [] };
+  const signal = (niveau, message) => res.points.push({ niveau, message });
+  let page = null;
+  for (const t of titresFinale(c)) if ((page = await wikitexte(t))) break;
+  if (!page) {
+    signal("doute", "article Wikipedia de la finale introuvable");
+    return res;
+  }
+  res.source = `https://en.wikipedia.org/wiki/${encodeURIComponent(page.titre.replace(/ /g, "_"))}`;
+  const t = page.texte;
+
+  // Score (on compare sans tenir compte du sens, nos scores sont du point de vue de l'équipe).
+  const scoreWP = champ(t, "score");
+  const nous = c.score.split(",")[0];
+  if (scoreWP && paire(scoreWP) && paire(nous) !== paire(scoreWP)) {
+    signal("erreur", `score « ${c.score} » : Wikipedia indique ${scoreWP}`);
+  }
+  const tab = c.score.match(/(\d+-\d+) aux t\.a\.b\./);
+  const tabWP = champ(t, "penaltyscore") || champ(t, "penalties");
+  if (tab && tabWP && paire(tab[1]) !== paire(tabWP)) {
+    signal("erreur", `tirs au but « ${tab[1]} » : Wikipedia indique ${tabWP}`);
+  }
+  if (!tab && tabWP && paire(tabWP)) signal("erreur", `Wikipedia indique une séance de tirs au but (${tabWP}) absente de nos données`);
+
+  // Titulaires : on cherche dans la partie « feuille de match » de l'article.
+  const debut = t.search(/={2,4}\s*(Details|Match details|Match)\s*={2,4}/i);
+  let section = debut >= 0 ? t.slice(debut) : t;
+  const finSec = section.slice(10).search(/\n==\s*(See also|References|Notes|Aftermath|Statistics|Post-match)\s*==/i);
+  if (finSec >= 0) section = section.slice(0, finSec + 10);
+  // Le nom affiché d'un lien [[Cible|Affiché]], et {{sortname|Prénom|Nom}} → « Prénom Nom ».
+  section = section
+    .replace(/\{\{sortname\|([^|}]*)\|([^|}]*)[^}]*\}\}/gi, " $1 $2 ")
+    .replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, " $1 ");
+  section = " " + norm(section) + " ";
+  for (const tit of c.titulaires) {
+    const s = statutDans(section, tit.nom);
+    if (!s.trouve) signal("doute", `${tit.nom} introuvable dans la feuille de match`);
+    else if (s.remplacant) signal("erreur", `${tit.nom} apparaît parmi les remplaçants, pas les titulaires`);
+  }
+  return res;
+}
+
+// ---------------------------------------------------------------- rapport
+function repartis(liste, n) {
+  if (!n || n >= liste.length) return liste;
+  const pas = liste.length / n;
+  return Array.from({ length: n }, (_, i) => liste[Math.floor(i * pas)]);
+}
+
+const ICONES = { erreur: "🔴", doute: "🟠", info: "⚪" };
+
+function markdown(resJ, resC, meta) {
+  const l = [];
+  const compte = (res, niv) => res.reduce((s, r) => s + r.points.filter((p) => p.niveau === niv).length, 0);
+  const tous = [...resJ, ...resC];
+  l.push(`# Vérification des faits · ${meta.date}`);
+  l.push("");
+  l.push(`${resJ.length} joueurs et ${resC.length} compos vérifiés${meta.echantillon ? " (échantillon)" : ""}. ` +
+    `Sources : Wikidata (carrières, nationalités) et Wikipedia en anglais (finales).`);
+  l.push("");
+  l.push(`- 🔴 ${compte(tous, "erreur")} erreur(s) probable(s) : à corriger après un coup d'œil`);
+  l.push(`- 🟠 ${compte(tous, "doute")} doute(s) : la source n'a pas permis de trancher`);
+  l.push(`- ⚪ ${compte(tous, "info")} info(s) : différence sans doute voulue (prêts, petits passages)`);
+  l.push(`- ✅ ${tous.filter((r) => !r.points.length).length} fiche(s) sans aucune remarque`);
+  const bloc = (titre, res, lien) => {
+    const avec = res.filter((r) => r.points.length);
+    if (!avec.length) return;
+    l.push("", `## ${titre}`, "");
+    for (const r of avec) {
+      const ordre = { erreur: 0, doute: 1, info: 2 };
+      r.points.sort((a, b) => ordre[a.niveau] - ordre[b.niveau]);
+      l.push(`**${r.nom}**${lien(r)}`);
+      for (const p of r.points) l.push(`- ${ICONES[p.niveau]} ${p.message}`);
+      if (r.carriereWikidata && r.points.some((p) => p.niveau !== "info")) {
+        l.push(`- Carrière Wikidata : ${r.carriereWikidata.join(" → ")}`);
+      }
+      l.push("");
+    }
+  };
+  bloc("Joueurs", resJ, (r) => (r.wikidata ? ` · [${r.wikidata}](https://www.wikidata.org/wiki/${r.wikidata})` : ""));
+  bloc("Finales", resC, (r) => (r.source ? ` · [article](${r.source})` : ""));
+  return l.join("\n");
+}
+
+async function main() {
+  const d = charger();
+  const clubsParNom = new Map(d.clubs.map((c) => [c.nom, c]));
+  let joueurs = d.joueurs;
+  if (FILTRE_JOUEUR) joueurs = joueurs.filter((j) => norm(j.nom).includes(norm(FILTRE_JOUEUR)));
+  else joueurs = repartis(joueurs, ECHANTILLON);
+  const compos = FILTRE_JOUEUR ? [] : repartis(d.compos, ECHANTILLON ? Math.ceil(d.compos.length / 4) : 0);
+
+  const erreurReseau = (nom, e) => ({ nom, points: [{ niveau: "doute", message: `vérification impossible (${e.message})` }] });
+  let faits = 0;
+  const progres = (total) => () => { if (++faits % 25 === 0) console.error(`… ${faits}/${total}`); };
+  const p1 = progres(joueurs.length + compos.length);
+
+  const resJ = SANS_JOUEURS ? [] : await parLots(joueurs, 4, async (j) => {
+    try { return await verifierJoueur(j, clubsParNom); }
+    catch (e) { return erreurReseau(j.nom, e); }
+    finally { p1(); }
+  });
+  const resC = SANS_COMPOS ? [] : await parLots(compos, 2, async (c) => {
+    try { return await verifierCompo(c); }
+    catch (e) { return erreurReseau(`${c.equipe} · ${c.competition} ${c.annee}`, e); }
+    finally { p1(); }
+  });
+
+  const meta = { date: new Date().toISOString().slice(0, 10), echantillon: Boolean(ECHANTILLON) };
+  const md = markdown(resJ, resC, meta);
+  fs.writeFileSync(`${SORTIE}.md`, md + "\n");
+  fs.writeFileSync(`${SORTIE}.json`, JSON.stringify({ ...meta, joueurs: resJ, compos: resC }, null, 2) + "\n");
+  console.log(md);
+}
+
+main().catch((e) => {
+  console.error("✗ " + e.stack);
+  process.exit(1);
+});
