@@ -3,12 +3,16 @@
   "private": true,
   "description": "Quiz foot : carrières, clubs et compos de finales.",
   "scripts": {
+    "dev": "vite",
     "verifier": "node scripts/verifier.js",
-    "build": "node scripts/build.js",
-    "dev": "node scripts/build.js && npx --yes serve dist",
+    "build": "node scripts/verifier.js && vite build",
+    "apercu": "vite preview",
     "export-supabase": "node scripts/export-supabase.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
   }
 }
