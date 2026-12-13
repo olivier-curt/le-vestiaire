@@ -10,18 +10,33 @@ En ligne : https://levestiaire-app.netlify.app
 | `data/joueurs.json` | Les joueurs : nom, nationalité, notoriété (1 star, 2 connu, 3 peu connu), poste, clubs dans l'ordre, alias acceptés |
 | `data/compos.json` | Les finales : équipe, compétition (`ldc`, `cdm`, `euro`), année, adversaire, score, lieu, niveau 1-3, système, couleurs du maillot, 11 titulaires (de droite à gauche, dans l'ordre du système) |
 | `data/clubs.json` | Les clubs : nom, pays, deux couleurs (`#rrggbb` ou `null`), alias acceptés |
-| `src/` | L'app : `index.html` (avec des marqueurs `/*@@…@@*/` où les données sont injectées), `sw.js`, manifeste, icônes |
+| `index.html` | La page de l'app (écrans du menu et des trois jeux) |
+| `src/main.js` | Point d'entrée : démarre l'app |
+| `src/navigation.js` | Passage du menu aux jeux |
+| `src/jeux/qui.js` | Jeu « Carrière · Qui ? » |
+| `src/jeux/ou.js` | Jeu « Carrière · Où ? » (et les clubs : couleurs, noms tolérés) |
+| `src/jeux/compo.js` | Jeu « La Compo » ; `compo-systemes.js` = les systèmes de jeu dessinés sur le terrain |
+| `src/commun/` | Ce que les jeux partagent : joueurs et reconnaissance des noms (`joueurs.js`), historique et records (`historique.js`), déjà joués (`vus.js`), outils de texte et de page |
+| `src/donnees.js` | Met les données `data/*.json` au format attendu par les jeux |
+| `src/styles/app.css` | Les styles |
+| `src/sw.js` | Le service worker (hors ligne) |
+| `public/` | Manifeste et icônes, copiés tels quels |
+| `vite.config.mjs` | Construction avec Vite : version affichée, bandeau de test, cache hors ligne |
 | `scripts/verifier.js` | Vérifie la cohérence des données |
-| `scripts/build.js` | Construit le site final dans `dist/` |
 
 Chaque ligne d'un fichier `data/*.json` est un enregistrement : pour ajouter un joueur, on copie une ligne et on la modifie.
 
-## Commandes (Node 20+, aucune dépendance)
+## Commandes (Node 22.12+)
 
 ```sh
-node scripts/verifier.js   # contrôle les données
-node scripts/build.js      # construit dist/
-npm run dev                # construit puis sert le site en local
+npm install                # une fois : installe Vite, ESLint et Prettier
+npm run dev                # serveur local, se recharge à chaque modification
+                           # (l'adresse « Network » s'ouvre sur un téléphone du même Wi-Fi)
+npm run verifier           # contrôle les données
+npm run lint               # contrôle le code de l'app (ESLint) et sa mise en forme (Prettier)
+npm run formater           # remet le code en forme
+npm run build              # contrôle les données puis construit dist/
+npm run apercu             # sert dist/ pour tester le site construit (dont le hors ligne)
 ```
 
 ## Ce que vérifie `verifier.js`
@@ -43,7 +58,7 @@ Netlify construit le site depuis ce dépôt (voir `netlify.toml`) :
 - chaque fusion dans `main` part en production.
 
 Le build s'arrête si `verifier.js` trouve une erreur : des données incohérentes ne partent jamais en ligne.
-La version du cache hors ligne (`VERSION` dans `sw.js`) est calculée automatiquement à chaque build.
+La version du cache hors ligne (`VERSION` dans `src/sw.js`) et la liste des fichiers à garder hors ligne sont calculées automatiquement à chaque build.
 
 ## Base Supabase
 

@@ -10,8 +10,12 @@ function infosVersion() {
   let commit = process.env.COMMIT_REF || "";
   if (!commit) {
     try {
-      commit = execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
-    } catch { commit = ""; }
+      commit = execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] })
+        .toString()
+        .trim();
+    } catch {
+      commit = "";
+    }
   }
   const contexte = process.env.CONTEXT || "local";
   const date = new Date().toISOString().slice(0, 10);
@@ -27,8 +31,12 @@ function versionEtBandeau() {
       if (!html.includes("@@VERSION@@")) throw new Error("Marqueur @@VERSION@@ introuvable dans index.html");
       html = html.replace("@@VERSION@@", () => v.texte + (v.test ? " · version de test" : ""));
       if (v.test) {
-        if (!html.includes('<div class="wrap">')) throw new Error('Bloc <div class="wrap"> introuvable dans index.html');
-        html = html.replace('<div class="wrap">', () => '<div class="envtest" role="note">Version de test</div>\n<div class="wrap">');
+        if (!html.includes('<div class="wrap">'))
+          throw new Error('Bloc <div class="wrap"> introuvable dans index.html');
+        html = html.replace(
+          '<div class="wrap">',
+          () => '<div class="envtest" role="note">Version de test</div>\n<div class="wrap">',
+        );
       }
       return html;
     },
@@ -53,9 +61,14 @@ function serviceWorker() {
       const aPrecharger = fichiers.filter((n) => n !== "index.html");
       let sw = readFileSync(new URL("./src/sw.js", import.meta.url), "utf8");
       const avant = sw;
-      sw = sw.replace(/const VERSION = "[^"]*";/, `const VERSION = "vestiaire-${empreinte}";`)
-        .replace(/const FICHIERS_DU_BUILD = \[\];/, `const FICHIERS_DU_BUILD = ${JSON.stringify(aPrecharger)};`);
-      if (sw === avant || sw.includes("FICHIERS_DU_BUILD = [];")) throw new Error("src/sw.js : VERSION ou FICHIERS_DU_BUILD introuvable");
+      sw = sw
+        .replace(/const VERSION = "[^"]*";/, `const VERSION = "vestiaire-${empreinte}";`)
+        .replace(
+          /const FICHIERS_DU_BUILD = \[\];/,
+          `const FICHIERS_DU_BUILD = ${JSON.stringify(aPrecharger)};`,
+        );
+      if (sw === avant || sw.includes("FICHIERS_DU_BUILD = [];"))
+        throw new Error("src/sw.js : VERSION ou FICHIERS_DU_BUILD introuvable");
       this.emitFile({ type: "asset", fileName: "sw.js", source: sw });
       console.log(`Cache hors ligne : vestiaire-${empreinte} (${aPrecharger.length} fichiers du build)`);
     },

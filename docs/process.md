@@ -6,7 +6,7 @@ Un seul principe : **`main` = la production**. Rien n'y arrive sans passer par u
 
 | Environnement | Où | Quand il se met à jour | Base de données |
 |---|---|---|---|
-| **Local** | `npm run dev` sur ton ordi | à la main | aucune (données injectées au build) |
+| **Local** | `npm run dev` sur ton ordi (ou ton téléphone sur le même Wi-Fi) | à la main | aucune (données injectées au build) |
 | **Test (aperçu)** | une URL par pull request, donnée par Netlify dans la PR | à chaque push sur la branche | aucune pour l'instant |
 | **Production** | https://levestiaire-app.netlify.app | à chaque fusion dans `main` | projet Supabase `le-vestiaire` |
 
@@ -42,7 +42,7 @@ modifier `main` directement).
 
 ## Checklist avant de fusionner
 
-- [ ] « Vérifier les données » est vert
+- [ ] « Vérifier les données » est vert (données, contrôle du code, build)
 - [ ] Aperçu testé sur un téléphone (iPhone et Android si possible)
 - [ ] Les trois jeux se lancent et se terminent
 - [ ] Le mode hors ligne marche encore (ouvrir, passer en mode avion, recharger)
