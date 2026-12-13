@@ -159,6 +159,8 @@ details.game .gn{flex-basis:100%;font-size:.72rem;font-weight:700;text-transform
 .oslot.ok .pts{color:var(--pitch-ink)}
 .oslot .miss{font-size:.75rem;font-weight:700;color:var(--bad)}
 .lives{font-family:var(--f-mono);font-size:.85rem;color:var(--muted)}
+.ver{margin:18px 0 6px;text-align:center;font-family:var(--f-mono);font-size:.7rem;color:var(--muted)}
+.envtest{position:sticky;top:0;z-index:50;padding:4px 10px;text-align:center;font-family:var(--f-mono);font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:var(--amber);color:#1a1a1a}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 
@@ -441,6 +443,8 @@ details.game .gn{flex-basis:100%;font-size:.72rem;font-weight:700;text-transform
     <div class="lab" id="hTitle">Historique des parties</div>
     <div id="hList"></div>
   </section>
+
+  <p class="ver">Version @@VERSION@@</p>
 </div>
 
 <script>
