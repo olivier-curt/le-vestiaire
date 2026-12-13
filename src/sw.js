@@ -1,8 +1,9 @@
 // Le Vestiaire : fonctionne hors ligne après la première ouverture.
-// VERSION est remplacée automatiquement par scripts/build.js à chaque build.
-const VERSION = "vestiaire-v2";
+// VERSION et FICHIERS_DU_BUILD sont remplis automatiquement par vite.config.js à chaque build.
+const VERSION = "vestiaire-dev";
+const FICHIERS_DU_BUILD = [];
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon.svg",
-  "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
+  "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", ...FICHIERS_DU_BUILD];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
