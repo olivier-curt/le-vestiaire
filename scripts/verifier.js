@@ -14,10 +14,10 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 const SCORE = /^\d+-\d+( a\.p\.)?(, .+)?$/;
 const ANNEE_MAX = new Date().getFullYear();
 
-// Les systèmes de jeu connus sont ceux que l'app sait dessiner (FORMS dans src/main.js).
+// Les systèmes de jeu connus sont ceux que l'app sait dessiner (FORMS dans src/jeux/compo-systemes.js).
 function systemesConnus() {
-  const src = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
-  return new Set([...src.matchAll(/^"(\d(?:-\d)+)":\[/gm)].map((m) => m[1]));
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "jeux", "compo-systemes.js"), "utf8");
+  return new Set([...src.matchAll(/^\s*"(\d(?:-\d)+)":\s*\[/gm)].map((m) => m[1]));
 }
 
 const erreurs = [];

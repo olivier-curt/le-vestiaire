@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "vite",
     "verifier": "node scripts/verifier.js",
+    "lint": "eslint . && prettier --check src vite.config.mjs eslint.config.mjs",
+    "formater": "prettier --write src vite.config.mjs eslint.config.mjs",
     "build": "node scripts/verifier.js && vite build",
     "apercu": "vite preview",
     "export-supabase": "node scripts/export-supabase.js"
@@ -13,6 +15,10 @@
     "node": ">=22.12"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
     "vite": "^8.4.2"
   }
 }
