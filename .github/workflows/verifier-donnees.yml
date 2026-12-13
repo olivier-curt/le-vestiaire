@@ -20,5 +20,23 @@ jobs:
         run: npm ci
       - name: Contrôler le code de l'app
         run: npm run lint
+      - name: Tester la logique des jeux
+        run: npm test
       - name: Construire le site
         run: npx vite build
+
+  tests-e2e:
+    name: Tester les trois jeux et le hors ligne
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Installer Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Jouer les trois jeux dans un navigateur
+        run: npx playwright test

@@ -80,4 +80,5 @@ export default defineConfig({
   plugins: [versionEtBandeau(), serviceWorker()],
   server: { host: true }, // accessible depuis le téléphone sur le même Wi-Fi
   preview: { host: true },
+  test: { include: ["tests/unitaires/**/*.test.js"] }, // tests de la logique (npm test)
 });

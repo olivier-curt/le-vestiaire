@@ -42,7 +42,7 @@ modifier `main` directement).
 
 ## Checklist avant de fusionner
 
-- [ ] « Vérifier les données » est vert (données, contrôle du code, build)
+- [ ] « Vérifier les données » est vert (données, contrôle du code, tests, build, trois jeux joués automatiquement, hors ligne)
 - [ ] Aperçu testé sur un téléphone (iPhone et Android si possible)
 - [ ] Les trois jeux se lancent et se terminent
 - [ ] Le mode hors ligne marche encore (ouvrir, passer en mode avion, recharger)

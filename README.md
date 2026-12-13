@@ -14,14 +14,16 @@ En ligne : https://levestiaire-app.netlify.app
 | `src/main.js` | Point d'entrée : démarre l'app |
 | `src/navigation.js` | Passage du menu aux jeux |
 | `src/jeux/qui.js` | Jeu « Carrière · Qui ? » |
-| `src/jeux/ou.js` | Jeu « Carrière · Où ? » (et les clubs : couleurs, noms tolérés) |
+| `src/jeux/ou.js` | Jeu « Carrière · Où ? » |
 | `src/jeux/compo.js` | Jeu « La Compo » ; `compo-systemes.js` = les systèmes de jeu dessinés sur le terrain |
-| `src/commun/` | Ce que les jeux partagent : joueurs et reconnaissance des noms (`joueurs.js`), historique et records (`historique.js`), déjà joués (`vus.js`), outils de texte et de page |
+| `src/commun/` | Ce que les jeux partagent : joueurs et reconnaissance des noms (`joueurs.js`), clubs (`clubs.js`), historique et records (`historique.js`), déjà joués (`vus.js`), outils de texte et de page |
 | `src/donnees.js` | Met les données `data/*.json` au format attendu par les jeux |
 | `src/styles/app.css` | Les styles |
 | `src/sw.js` | Le service worker (hors ligne) |
 | `public/` | Manifeste et icônes, copiés tels quels |
 | `vite.config.mjs` | Construction avec Vite : version affichée, bandeau de test, cache hors ligne |
+| `tests/unitaires/` | Tests de la logique : reconnaissance des noms et des clubs, conversion des données, systèmes de jeu |
+| `tests/e2e/` | Tests dans un vrai navigateur : les trois jeux joués de bout en bout, sauvegardes, hors ligne |
 | `scripts/verifier.js` | Vérifie la cohérence des données |
 
 Chaque ligne d'un fichier `data/*.json` est un enregistrement : pour ajouter un joueur, on copie une ligne et on la modifie.
@@ -29,12 +31,14 @@ Chaque ligne d'un fichier `data/*.json` est un enregistrement : pour ajouter un 
 ## Commandes (Node 22.12+)
 
 ```sh
-npm install                # une fois : installe Vite, ESLint et Prettier
+npm install                # une fois : installe Vite, ESLint, Prettier, Vitest et Playwright
 npm run dev                # serveur local, se recharge à chaque modification
                            # (l'adresse « Network » s'ouvre sur un téléphone du même Wi-Fi)
 npm run verifier           # contrôle les données
 npm run lint               # contrôle le code de l'app (ESLint) et sa mise en forme (Prettier)
 npm run formater           # remet le code en forme
+npm test                   # tests de la logique (une seconde)
+npm run test:e2e           # joue les trois jeux dans Chromium (npx playwright install chromium la 1re fois)
 npm run build              # contrôle les données puis construit dist/
 npm run apercu             # sert dist/ pour tester le site construit (dont le hors ligne)
 ```

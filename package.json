@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "vite",
     "verifier": "node scripts/verifier.js",
-    "lint": "eslint . && prettier --check src vite.config.mjs eslint.config.mjs",
-    "formater": "prettier --write src vite.config.mjs eslint.config.mjs",
+    "lint": "eslint . && prettier --check src tests vite.config.mjs eslint.config.mjs playwright.config.mjs",
+    "formater": "prettier --write src tests vite.config.mjs eslint.config.mjs playwright.config.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
     "build": "node scripts/verifier.js && vite build",
     "apercu": "vite preview",
     "export-supabase": "node scripts/export-supabase.js"
@@ -16,9 +18,11 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.63.0",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "prettier": "^3.10.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
