@@ -42,3 +42,26 @@ Netlify construit le site depuis ce dépôt (voir `netlify.toml`) :
 
 Le build s'arrête si `verifier.js` trouve une erreur : des données incohérentes ne partent jamais en ligne.
 La version du cache hors ligne (`VERSION` dans `sw.js`) est calculée automatiquement à chaque build.
+
+## Base Supabase
+
+Les données sont aussi rangées dans une base Supabase (Postgres) :
+
+| Table | Contenu |
+|---|---|
+| `competitions` | Ligue des champions, Coupe du monde, Euro… (type club ou sélection) |
+| `equipes` | Clubs et sélections nationales : nom, type, pays, couleurs, alias |
+| `joueurs` | Tous les joueurs (quiz Carrière et compos). Nationalité, poste et notoriété peuvent être vides |
+| `carrieres` | Les clubs d'un joueur dans l'ordre. Le quiz Carrière ne prend que les joueurs qui en ont |
+| `matchs` | Un match (finale, demi, poules…) : compétition, année, tour, lieu, les deux équipes, score en chiffres, prolongation, tirs au but |
+| `compos` | La compo d'une équipe pour un match (0, 1 ou 2 par match) : système, maillot, difficulté |
+| `joueurs_compo` | Les 11 joueurs d'une compo, reliés à `joueurs`, dans l'ordre du système |
+
+Lecture publique avec la clé `anon`, écriture réservée à la clé `service_role`.
+
+- `supabase/schema.sql` crée les tables (rejouable sans risque).
+- `node scripts/export-supabase.js` génère `supabase/donnees.sql`, qui remplace tout le contenu des tables en une transaction et vérifie les comptes.
+  Dans `compos.json`, un champ `tour` facultatif (`"demi-finale"`, `"poules"`…) indique le tour ; sans lui, c'est une finale.
+- L'action « Synchroniser Supabase » rejoue les deux fichiers à chaque fusion dans `main` qui touche `data/`. Elle a besoin du secret `SUPABASE_DB_URL` (Supabase > Connect > Session pooler > URI, avec le mot de passe de la base).
+
+Les fichiers `data/*.json` restent la source de vérité : on modifie le JSON, la base suit.
