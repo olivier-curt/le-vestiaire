@@ -12,6 +12,20 @@ const { charger } = require("./donnees");
 const RACINE = path.join(__dirname, "..");
 const DIST = path.join(RACINE, "dist");
 
+// Version affichée en bas de l'app : date du build + commit.
+// Netlify fournit COMMIT_REF et CONTEXT (production, deploy-preview, branch-deploy).
+function infosVersion() {
+  let commit = process.env.COMMIT_REF || "";
+  if (!commit) {
+    try {
+      commit = require("child_process").execSync("git rev-parse HEAD", { cwd: RACINE, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    } catch (e) { commit = ""; }
+  }
+  const contexte = process.env.CONTEXT || "local";
+  const date = new Date().toISOString().slice(0, 10);
+  return { texte: `${date} · ${commit ? commit.slice(0, 7) : "local"}`, test: contexte !== "production" };
+}
+
 const COMPETITIONS = {
   ldc: "LDC",   // constantes définies dans src/index.html
   cdm: "CDM",
@@ -66,6 +80,15 @@ function construire() {
     html = html.replace(marque, () => bloc);
   }
 
+  // Version et bandeau « version de test » (tout sauf la production).
+  const v = infosVersion();
+  if (!html.includes("@@VERSION@@")) throw new Error("Marqueur introuvable dans src/index.html : @@VERSION@@");
+  html = html.replace("@@VERSION@@", () => v.texte + (v.test ? " · version de test" : ""));
+  if (v.test) {
+    if (!html.includes('<div class="wrap">')) throw new Error('Bloc <div class="wrap"> introuvable dans src/index.html');
+    html = html.replace('<div class="wrap">', () => '<div class="envtest" role="note">Version de test</div>\n<div class="wrap">');
+  }
+
   fs.rmSync(DIST, { recursive: true, force: true });
   fs.mkdirSync(DIST, { recursive: true });
   fs.writeFileSync(path.join(DIST, "index.html"), html);
@@ -81,7 +104,7 @@ function construire() {
 
   console.log(
     `Site construit dans dist/ : ${d.joueurs.length} joueurs, ${d.compos.length} compos, ` +
-    `${d.clubs.length} clubs (cache vestiaire-${empreinte}).`
+    `${d.clubs.length} clubs (cache vestiaire-${empreinte}, version ${v.texte}${v.test ? ", test" : ""}).`
   );
 }
 

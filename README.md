@@ -36,6 +36,8 @@ Les données ont été saisies de mémoire : une vérification des faits reste �
 
 ## Déploiement
 
+Le process complet (environnements, cycle d'un changement, retour arrière, checklist) est décrit dans [`docs/process.md`](docs/process.md).
+
 Netlify construit le site depuis ce dépôt (voir `netlify.toml`) :
 - chaque pull request reçoit un aperçu ;
 - chaque fusion dans `main` part en production.
