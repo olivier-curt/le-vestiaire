@@ -42,14 +42,14 @@ self.addEventListener("fetch", (e) => {
           caches.open(VERSION).then((x) => x.put("index.html", c));
           return r;
         })
-        .catch(() => caches.match("index.html")),
+        .catch(() => caches.match("index.html", { ignoreVary: true })),
     );
     return;
   }
   // Polices Google et fichiers de l'app : cache d'abord.
   if (url.origin === location.origin || /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
     e.respondWith(
-      caches.match(req).then(
+      caches.match(req, { ignoreVary: true }).then(
         (hit) =>
           hit ||
           fetch(req).then((r) => {

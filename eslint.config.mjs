@@ -3,7 +3,7 @@ import js from "@eslint/js";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/", "scripts/"] },
+  { ignores: ["dist/", "scripts/", "test-results/", "playwright-report/"] },
   js.configs.recommended,
   {
     files: ["src/**/*.js"],
@@ -11,6 +11,14 @@ export default [
     rules: {
       "no-unused-vars": ["error", { caughtErrors: "none" }],
       "no-empty": ["error", { allowEmptyCatch: true }],
+    },
+  },
+  {
+    files: ["tests/**/*.js"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: { ...globals.browser, ...globals.node },
     },
   },
   {
