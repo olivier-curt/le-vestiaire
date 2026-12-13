@@ -42,3 +42,15 @@ Netlify construit le site depuis ce dépôt (voir `netlify.toml`) :
 
 Le build s'arrête si `verifier.js` trouve une erreur : des données incohérentes ne partent jamais en ligne.
 La version du cache hors ligne (`VERSION` dans `sw.js`) est calculée automatiquement à chaque build.
+
+## Base Supabase
+
+Les données sont aussi rangées dans une base Supabase (Postgres), en 5 tables :
+`clubs`, `joueurs`, `carrieres` (clubs d'un joueur dans l'ordre), `compos`, `titulaires`.
+Lecture publique avec la clé `anon`, écriture réservée à la clé `service_role`.
+
+- `supabase/schema.sql` crée les tables (rejouable sans risque).
+- `node scripts/export-supabase.js` génère `supabase/donnees.sql`, qui remplace tout le contenu des tables en une transaction et vérifie les comptes.
+- L'action « Synchroniser Supabase » rejoue les deux fichiers à chaque fusion dans `main` qui touche `data/`. Elle a besoin du secret `SUPABASE_DB_URL` (Supabase > Connect > Session pooler > URI, avec le mot de passe de la base).
+
+Les fichiers `data/*.json` restent la source de vérité : on modifie le JSON, la base suit.

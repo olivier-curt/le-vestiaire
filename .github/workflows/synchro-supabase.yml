@@ -1,0 +1,36 @@
+name: Synchroniser Supabase
+
+# Recopie data/*.json dans la base Supabase à chaque fusion dans main
+# (et à la demande depuis l'onglet Actions).
+# Il faut le secret SUPABASE_DB_URL : Supabase > Connect > Session pooler > URI.
+
+on:
+  push:
+    branches: [main]
+    paths: ["data/**", "supabase/schema.sql", "scripts/export-supabase.js"]
+  workflow_dispatch:
+
+concurrency: synchro-supabase
+
+jobs:
+  synchro:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Vérifier la cohérence des données
+        run: node scripts/verifier.js
+      - name: Générer le SQL
+        run: node scripts/export-supabase.js
+      - name: Charger dans Supabase
+        if: env.SUPABASE_DB_URL != ''
+        run: |
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/schema.sql -f supabase/donnees.sql
+          psql "$SUPABASE_DB_URL" -c "select (select count(*) from clubs) clubs, (select count(*) from joueurs) joueurs, (select count(*) from carrieres) carrieres, (select count(*) from compos) compos, (select count(*) from titulaires) titulaires"
+      - name: Secret manquant
+        if: env.SUPABASE_DB_URL == ''
+        run: echo "::warning::Secret SUPABASE_DB_URL absent, rien n'a été envoyé à Supabase."
