@@ -30,7 +30,7 @@ jobs:
         if: env.SUPABASE_DB_URL != ''
         run: |
           psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/schema.sql -f supabase/donnees.sql
-          psql "$SUPABASE_DB_URL" -c "select (select count(*) from clubs) clubs, (select count(*) from joueurs) joueurs, (select count(*) from carrieres) carrieres, (select count(*) from compos) compos, (select count(*) from titulaires) titulaires"
+          psql "$SUPABASE_DB_URL" -c "select (select count(*) from equipes) equipes, (select count(*) from joueurs) joueurs, (select count(*) from matchs) matchs, (select count(*) from compos) compos, (select count(*) from joueurs_compo) joueurs_compo"
       - name: Secret manquant
         if: env.SUPABASE_DB_URL == ''
         run: echo "::warning::Secret SUPABASE_DB_URL absent, rien n'a été envoyé à Supabase."
